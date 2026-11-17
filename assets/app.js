@@ -611,7 +611,7 @@
           const deferred = attendanceDeferredRemoteData;
           attendanceDeferredRemoteData = null;
           applyAttendanceRemoteData(deferred);
-          if (isAdmin()) pushAttendanceToFirebase();
+          if (isAdmin("attendance")) pushAttendanceToFirebase();
         }
       }
       const isEn = currentLang === "en";
@@ -6674,8 +6674,15 @@
 
     function cacheAttendanceSyncState() {
       try {
-        localStorage.setItem(STORAGE_ATTENDANCE_KEY, JSON.stringify(attendanceState));
-        if (attendanceSyncBase) localStorage.setItem(STORAGE_ATTENDANCE_SYNC_BASE_KEY, JSON.stringify(attendanceSyncBase));
+        // Photos are read from Firebase. Keep both checkpoints lightweight and
+        // identical in shape so an omitted cached photo is never a deletion.
+        const compact = value => {
+          const { diasPool, usdtPool, activities, members, ...data } = value;
+          return JSON.stringify(data, (key, item) =>
+            ["attendanceImage", "attendanceImages", "evidenceImage"].includes(key) ? undefined : item);
+        };
+        localStorage.setItem(STORAGE_ATTENDANCE_KEY, compact(attendanceState));
+        if (attendanceSyncBase) localStorage.setItem(STORAGE_ATTENDANCE_SYNC_BASE_KEY, compact(attendanceSyncBase));
       } catch (e) { console.error("Error caching attendance sync state:", e); }
     }
 
@@ -6690,6 +6697,9 @@
       attendanceState = normalizeAttendanceState({ ...confirmed, ...merged }, getDefaultAttendanceServerId());
       cacheAttendanceSyncState();
       renderAttendanceTable();
+      if (!attendanceRemoteSaveInFlight && JSON.stringify(attendanceSyncBase) === JSON.stringify(getAttendanceSyncData(attendanceState))) {
+        updateAttendanceSyncStatus("Đã nhận dữ liệu chấm công từ máy chủ");
+      }
     }
 
 
@@ -7190,12 +7200,7 @@
         attendanceState.version = (Number(attendanceState.version) || 0) + 1;
       }
 
-      try {
-        localStorage.setItem(STORAGE_ATTENDANCE_KEY, JSON.stringify(attendanceState));
-        if (attendanceSyncBase) localStorage.setItem(STORAGE_ATTENDANCE_SYNC_BASE_KEY, JSON.stringify(attendanceSyncBase));
-      } catch (e) {
-        console.error("Error saving attendance to localStorage:", e);
-      }
+      cacheAttendanceSyncState();
 
       if (syncRemote && attendanceDbRef && isAdmin("attendance")) {
         pushAttendanceToFirebase();
@@ -7526,9 +7531,18 @@
         attendanceRemotePermissionDenied = true;
       }
       console.error("Firebase attendance sync error:", err);
+      updateAttendanceSyncStatus("Chưa lưu lên máy chủ — bấm để thử lại", true);
       showToast(permissionDenied
         ? "Attendance chưa đồng bộ: Firebase từ chối quyền truy cập. Dữ liệu vẫn được lưu trên trình duyệt này."
         : "Attendance chưa đồng bộ lên Firebase. Dữ liệu vẫn được lưu trên trình duyệt này.");
+    }
+
+    function updateAttendanceSyncStatus(message, retry = false) {
+      const status = typeof document !== "undefined" && document.getElementById("attSyncStatus");
+      if (!status) return;
+      status.textContent = message;
+      status.disabled = !retry;
+      status.style.color = retry ? "var(--red, #dc2626)" : "var(--muted)";
     }
 
     async function pushAttendanceToFirebase(seedOnly = false, seedBase = null) {
@@ -7544,6 +7558,7 @@
       const generation = attendanceSyncGeneration;
       const fallbackServerId = getDefaultAttendanceServerId();
       attendanceRemoteSaveInFlight = true;
+      updateAttendanceSyncStatus("Đang lưu chấm công lên máy chủ…");
       attendancePendingRemoteSave = false;
       attendanceDeferredRemoteData = null;
       let saved = false;
@@ -7554,13 +7569,16 @@
           if (seedOnly && current) return;
           const remote = current ? getAttendanceSyncData(normalizeAttendanceState(cloneRealtimeValue(current), fallbackServerId)) : null;
           const merged = remote ? mergeRealtimeChanges(base, local, remote) : cloneRealtimeValue(local);
-          return normalizeAttendanceState({
+          const normalized = normalizeAttendanceState({
             ...merged,
             updatedAt: Date.now(),
             updatedBy: CLIENT_ID,
             version: (Number(current?.version) || 0) + 1,
             ...(typeof BossRecovery !== "undefined" && BossRecovery.epoch() ? {recoveryEpoch: BossRecovery.epoch()} : {})
           }, fallbackServerId);
+          // Root aliases exist only for older UI code. Persist each week once.
+          const { diasPool, usdtPool, activities, members, ...persisted } = normalized;
+          return persisted;
         }, undefined, false);
         if (generation !== attendanceSyncGeneration || !isAdmin("attendance")) return;
         const confirmed = result.snapshot.val();
@@ -7572,6 +7590,9 @@
           }
         }
         saved = true;
+        if (JSON.stringify(attendanceSyncBase) === JSON.stringify(getAttendanceSyncData(attendanceState))) {
+          updateAttendanceSyncStatus("Đã lưu chấm công lên máy chủ");
+        }
       } catch (err) {
         if (generation === attendanceSyncGeneration && isAdmin("attendance")) handleAttendanceSyncError(err);
       } finally {
@@ -8570,7 +8591,7 @@
       if (attendanceSelectionWeekId === week.id) for (const id of ids) attendanceSelectedMemberIds.delete(id);
       saveAttendanceState(attendanceState, true);
       renderAttendanceTable();
-      showToast(`Đã xóa ${count} thành viên.`);
+      showToast(`Đã bỏ ${count} thành viên khỏi bảng. Xem trạng thái lưu bên cạnh Chọn Tuần.`);
     }
 
     function renderAttendanceMemberDuplicates(week) {
@@ -9670,7 +9691,7 @@
       saveAttendanceState(attendanceState, true);
       closeAttendanceMemberModal();
       renderAttendanceTable();
-      showToast("🗑️ Đã xóa thành viên.");
+      showToast("🗑️ Đã bỏ thành viên khỏi bảng. Xem trạng thái lưu bên cạnh Chọn Tuần.");
     }
 
     // Modal Role Bonus Functions
@@ -11522,6 +11543,7 @@
     }
 
     function initAttendanceEvents() {
+      document.getElementById("attSyncStatus")?.addEventListener("click", () => pushAttendanceToFirebase());
       document.getElementById("attBulkMemberForm").addEventListener("submit", saveAttendanceBulkMembers);
       const bulkMemberModal = document.getElementById("attBulkMemberModal");
       bulkMemberModal.addEventListener("click", event => {

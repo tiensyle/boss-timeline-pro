@@ -92,6 +92,14 @@ Không chạy các bản cũ song song sau khi chuyển dữ liệu: bản cũ v
 
 ## Kiểm thử
 
+### Bản sửa lưu chấm công ngày 17/11/2026
+
+- Firebase chỉ lưu dữ liệu chấm công trong `weeks`; các trường trùng ở gốc được dựng lại khi đọc để tương thích giao diện.
+- Bộ nhớ trình duyệt giữ bản chấm công và mốc đồng bộ gọn, không lưu lặp ảnh minh chứng. Ảnh trên máy chủ được giữ nguyên và tải lại từ Firebase. Ảnh mới chưa được máy chủ xác nhận cần được gửi lại nếu đóng trang.
+- Lịch sử lớn được nén GZIP trong trường `payload`; bản lịch sử JSON cũ vẫn đọc được. Triển khai cùng lúc `index.html`, `assets/app.js` và `assets/recovery.js`, sau đó tải lại các tab trên mọi máy để các phiên đều đọc được định dạng lịch sử mới. Không cần đổi Database Rules cho định dạng chuỗi này.
+- Trạng thái cạnh thanh chọn tuần cho biết đang lưu, đã lưu hoặc chưa lưu lên máy chủ; bấm trạng thái lỗi để thử lại. Dấu tích trên màn hình chưa phải xác nhận máy chủ đã nhận.
+- `tests/attendance-persistence.test.mjs` kiểm tra bảng có ảnh lớn hơn 10 MB, giới hạn bộ nhớ trình duyệt, tương thích lịch sử cũ và chấm tiếp khi đang lưu. Kiểm thử bốn phiên trình duyệt còn kiểm tra chấm đồng thời, chọn cả cột và phục hồi dấu tích sau một lần ghi thất bại rồi tải lại.
+
 Kiểm tra đồng bộ bốn phiên trình duyệt/Admin độc lập bằng `node tests/shared-sync-browser.mjs`.
 Bài kiểm tra dùng Firebase giả lập, chặn truy cập Firebase/Discord thật; bao gồm thông tin Boss,
 sửa đồng thời các trường khác nhau, giờ và lịch sử, cấu hình Discord, chấm công, thêm/xóa Server và mở lại trang.

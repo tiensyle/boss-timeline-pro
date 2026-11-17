@@ -1033,7 +1033,7 @@ test("legacy global attendance migration preserves all weeks and server assignme
 test("attendance acknowledgement cannot restore sensitive data after logout", async () => {
   let finish;
   let applied = false;
-  const ctx = load(["cloneRealtimeValue", "mergeRealtimeChanges", "getAttendanceSyncData", "pushAttendanceToFirebase"], {
+  const ctx = load(["cloneRealtimeValue", "mergeRealtimeChanges", "getAttendanceSyncData", "updateAttendanceSyncStatus", "pushAttendanceToFirebase"], {
     attendanceState: { weeks: [{ id: "w", name: "Edited" }] }, attendanceSyncBase: { weeks: [{ id: "w", name: "Old" }] },
     attendanceDbRef: { transaction: update => new Promise(resolve => { finish = () => resolve({ committed: true, snapshot: { val: () => update(null) } }); }) },
     isAdmin: () => true, attendanceRemotePermissionDenied: false, attendanceRemoteSaveInFlight: false,

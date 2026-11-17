@@ -9,6 +9,29 @@ var BossRecovery = (() => {
   let busy = false;
   let reloadPending = false;
   const copy = value => JSON.parse(JSON.stringify(value));
+  async function encodePayload(value) {
+    const json = JSON.stringify(value);
+    if (json.length < 1000000) return json;
+    const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    return "gzip:" + btoa(binary);
+  }
+  async function decodePayload(payload) {
+    if (!payload.startsWith("gzip:")) return JSON.parse(payload);
+    const bytes = Uint8Array.from(atob(payload.slice(5)), char => char.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return JSON.parse(await new Response(stream).text());
+  }
+  function archivePayload(scope, value) {
+    if (scope === "bosses") return {data: value.data || {bosses: Object.values(value.bosses_map || {}), history: []}};
+    if (scope === "attendance" && Array.isArray(value.weeks)) {
+      const { diasPool, usdtPool, activities, members, ...canonical } = value;
+      return canonical;
+    }
+    return value;
+  }
   const sourcePath = (scope, key) => scope === "bosses" ? getFirebaseServerPaths(key).statePath
     : scope === "attendance" ? "boss_timeline_attendance_global" : "boss_timeline_servers_list";
   const archivePath = (scope, key) => `recovery_snapshots/${scope}/${key}`;
@@ -72,10 +95,10 @@ var BossRecovery = (() => {
     if (!value) return;
     const version = versionOf(scope, value);
     // Boss archives exclude legacy attendance and backend/Discord configuration.
-    const payload = scope === "bosses" ? {data: value.data || {bosses: Object.values(value.bosses_map || {}), history: []}} : value;
+    const payload = archivePayload(scope, value);
     const record = {sourceVersion: version, effectiveAt: stampOf(scope, value),
       capturedAt: firebase.database.ServerValue.TIMESTAMP, capturedBy: firebaseAuth.currentUser.uid,
-      payload: JSON.stringify(payload)};
+      payload: await encodePayload(payload)};
     await bounded(firebaseDb.ref(`${archivePath(scope,key)}/${version}`).transaction(existing => existing ? undefined : record, undefined, false));
   }
 
@@ -160,7 +183,7 @@ var BossRecovery = (() => {
     const registry = (await firebaseDb.ref(archivePath("servers","global")).once("value")).val();
     const selectedRegistry = selectSnapshot(registry,target,settings.startedAt);
     if (!selectedRegistry) throw new Error("Chưa có bản danh sách Server ở mốc này.");
-    const list = normalizeServerList(JSON.parse(selectedRegistry.payload));
+    const list = normalizeServerList(await decodePayload(selectedRegistry.payload));
     return [["servers","global"],["attendance","global"], ...list.map(server=>["bosses",server.id])];
   }
 
@@ -232,7 +255,7 @@ var BossRecovery = (() => {
         const current = (await firebaseDb.ref(sourcePath(scope,key)).once("value")).val();
         if (versionOf(scope,current) !== entry.currentVersion) throw new Error("Dữ liệu vừa được Admin khác cập nhật. Hãy tìm bản sao lại trước khi khôi phục.");
         await archive(scope,key,current);
-        const restored = restoredValue(scope,JSON.parse(found.payload),current,maxVersion,epoch,firebaseAuth.currentUser.uid,getNow());
+        const restored = restoredValue(scope,await decodePayload(found.payload),current,maxVersion,epoch,firebaseAuth.currentUser.uid,getNow());
         updates[sourcePath(scope,key)] = restored;
       }
       updates.recovery_settings = {...latestSettings,previousEpoch:choice.epoch,epoch,lastRestoredAt:getNow(),lastRestoredBy:firebaseAuth.currentUser.uid};
