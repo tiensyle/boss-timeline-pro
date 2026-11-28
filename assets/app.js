@@ -10473,19 +10473,37 @@
     function applyAttendanceCpImageReview() {
       if (!isAdmin("attendance") || !attendanceCpImageReview) return;
       const selected = new Map();
-      document.querySelectorAll("[data-cp-image-member-id]:checked").forEach(checkbox => {
+      document.querySelectorAll("#attCpImageMatchedList [data-cp-image-member-id]:checked").forEach(checkbox => {
         const memberId = checkbox.dataset.cpImageMemberId;
-        const valueInput = document.querySelector(`[data-cp-image-value-for="${CSS.escape(memberId)}"]`);
-        selected.set(memberId, parseCombatPowerInput(valueInput?.value));
+        const row = checkbox.closest(".att-cp-image-match-row");
+        const valueInput = row ? row.querySelector(".att-cp-image-value") : null;
+        if (memberId) {
+          selected.set(String(memberId), parseCombatPowerInput(valueInput?.value));
+        }
       });
+      if (selected.size === 0) {
+        showToast("⚠️ Chưa có thành viên nào được tích chọn để điền.");
+        return;
+      }
       const serverSelect = document.getElementById("attCpModalServerSelect");
-      if (serverSelect) serverSelect.value = "all";
-      renderCpMembersTableBody("all");
-      selected.forEach((value, memberId) => {
-        const input = document.querySelector(`#attCpMembersTableBody .att-cp-member-input[data-member-id="${CSS.escape(memberId)}"]`);
-        if (input) input.value = formatCombatPowerInput(value);
+      if (serverSelect && serverSelect.value !== "all") {
+        serverSelect.value = "all";
+        renderCpMembersTableBody("all");
+      } else if (!document.querySelector("#attCpMembersTableBody .att-cp-member-input")) {
+        renderCpMembersTableBody("all");
+      }
+      let filledCount = 0;
+      document.querySelectorAll("#attCpMembersTableBody .att-cp-member-input").forEach(input => {
+        const memberId = String(input.dataset.memberId || "");
+        if (selected.has(memberId)) {
+          input.value = formatCombatPowerInput(selected.get(memberId));
+          input.style.borderColor = "#22c55e";
+          input.style.background = "rgba(34, 197, 94, 0.08)";
+          filledCount++;
+        }
       });
-      showToast(`📷 Đã điền Lực Chiến cho ${selected.size} thành viên. Kiểm tra rồi bấm Lưu hoặc Áp Hệ Số.`);
+      setAttendanceCpImageProgress(100, `✅ Đã điền Lực Chiến cho ${filledCount} thành viên vào bảng bên dưới. Bấm "Chỉ Lưu Lực Chiến" hoặc "Sắp Xếp & Áp Hệ Số" để lưu.`);
+      showToast(`📷 Đã điền Lực Chiến cho ${filledCount} thành viên. Kiểm tra rồi bấm Lưu hoặc Áp Hệ Số.`);
     }
 
     function renderCpMembersTableBody(serverFilter = "all") {
