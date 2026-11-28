@@ -6809,14 +6809,24 @@
       if (input === null || input === undefined) return 0;
       let str = String(input).trim().toUpperCase();
       if (!str) return 0;
-      str = str.replace(/[, ]/g, "");
+      str = str.replace(/\s+/g, "");
       if (str.endsWith("M") || str.endsWith("TR")) {
-        const val = parseFloat(str.replace(/M|TR/g, ""));
+        let numStr = str.replace(/M|TR/g, "");
+        if (/^\d+,\d{1,2}$/.test(numStr)) numStr = numStr.replace(",", ".");
+        else numStr = numStr.replace(/,/g, "");
+        const val = parseFloat(numStr);
         return isNaN(val) ? 0 : Math.max(0, Math.round(val * 1000000));
       }
       if (str.endsWith("K")) {
-        const val = parseFloat(str.replace(/K/g, ""));
+        let numStr = str.replace(/K/g, "");
+        if (/^\d+,\d{1,2}$/.test(numStr)) numStr = numStr.replace(",", ".");
+        else numStr = numStr.replace(/,/g, "");
+        const val = parseFloat(numStr);
         return isNaN(val) ? 0 : Math.max(0, Math.round(val * 1000));
+      }
+      str = str.replace(/,/g, "");
+      if (/^\d{1,3}(\.\d{3})+$/.test(str)) {
+        str = str.replace(/\./g, "");
       }
       const val = parseFloat(str);
       return isNaN(val) ? 0 : Math.max(0, Math.round(val));
