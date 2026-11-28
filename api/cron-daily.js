@@ -109,10 +109,11 @@ function buildDiscordPayload(serverName, serverIcon, items, dateDisplay) {
   } else {
     description += `**Chi tiết các mốc boss trong ngày:**\n`;
     const lines = items.map(it => {
-      const timeStr = new Date(it.eventTime + 7 * 3600 * 1000).toISOString().slice(11, 16);
+      const timeVN = new Date(it.eventTime + 7 * 3600 * 1000).toISOString().slice(11, 16);
+      const timeKR = new Date(it.eventTime + 9 * 3600 * 1000).toISOString().slice(11, 16);
       const lvStr = it.boss.level ? ` (Lv.${it.boss.level})` : "";
       const mapStr = it.boss.map ? ` · *${it.boss.map}*` : "";
-      return `\`${timeStr}\` **${it.boss.name}**${lvStr}${mapStr}`;
+      return `\`${timeVN} VN | ${timeKR} KR\` **${it.boss.name}**${lvStr}${mapStr}`;
     });
 
     const maxLines = 35;
@@ -132,7 +133,7 @@ function buildDiscordPayload(serverName, serverIcon, items, dateDisplay) {
         title: `📅 [${iconStr}${serverName}] LỊCH BOSS HÔM NAY — ${dateDisplay}`,
         description: description,
         color: 3447003,
-        footer: { text: "Boss Timeline Pro • Lịch ngày 00:00–24:00 (GMT+7)" },
+        footer: { text: "Boss Timeline Pro • Lịch ngày (VN UTC+7 | KR UTC+9)" },
         timestamp: new Date().toISOString()
       }
     ],

@@ -42,6 +42,7 @@
     let STORAGE_KEY = `bossTimelinePro.v1_${currentServerId}`;
     const SOON_LIMIT_MS = 5 * 60 * 1000;
     let currentLang = localStorage.getItem("bossTimelinePro.lang") || "vi";
+    let currentTimezone = localStorage.getItem("bossTimelinePro.timezone") || "dual";
 
     const TRANSLATIONS = {
       vi: {
@@ -250,6 +251,17 @@
       updateTranslationsUI();
       render();
       showToast(lang === "en" ? "Switched language to English 🇬🇧" : "Đã chuyển sang Tiếng Việt 🇻🇳");
+    }
+
+    function setTimezone(tz) {
+      if (tz !== "dual" && tz !== "vn" && tz !== "kr") return;
+      currentTimezone = tz;
+      localStorage.setItem("bossTimelinePro.timezone", tz);
+      document.querySelectorAll(".tz-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tz === tz);
+      });
+      renderClocks(getNow());
+      render();
     }
 
     function updateTranslationsUI() {
@@ -1074,10 +1086,14 @@
           actionText = "sẽ xuất hiện sau **1 phút!**";
         }
 
+        const spawnUnix = Math.floor(Number(eventKey) / 1000);
+        const timeVN = new Date(eventKey).toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+        const timeKR = new Date(eventKey).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+
         const payload = {
           username: "Boss Tracker Alert",
           ...(discordConfig.logoUrl && discordConfig.logoUrl.trim() ? { avatar_url: discordConfig.logoUrl.trim() } : {}),
-          content: `${discordConfig.tagEveryone ? "@everyone\n" : ""}⚠️ **Boss warning**\n\n⚔️ **${safeName}** ${actionText}\n\n⏰ **Time Boss: ${spawnTimeStr} — GMT+7**`,
+          content: `${discordConfig.tagEveryone ? "@everyone\n" : ""}⚠️ **Boss warning**\n\n⚔️ **${safeName}** ${actionText}\n\n⏰ **Time Boss:** \`${timeVN} VN\` | \`${timeKR} KR\` (<t:${spawnUnix}:t> · <t:${spawnUnix}:R>)`,
           allowed_mentions: { parse: discordConfig.tagEveryone ? ["everyone"] : [] }
         };
 
@@ -2522,29 +2538,37 @@
     }
 
     function formatClock(time) {
-      return new Date(time).toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit"
-      });
+      const tz = typeof currentTimezone !== "undefined" ? currentTimezone : "dual";
+      const date = new Date(time);
+      const vn = date.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const kr = date.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      if (tz === "vn") return vn + " VN";
+      if (tz === "kr") return kr + " KR";
+      return vn + " VN / " + kr + " KR";
     }
 
     function formatShortDate(time) {
       if (!time) return currentLang === "en" ? "None" : "Chưa có";
-      return new Date(time).toLocaleString("vi-VN", {
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit"
-      });
+      const tz = typeof currentTimezone !== "undefined" ? currentTimezone : "dual";
+      const date = new Date(time);
+      const vnTime = date.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+      const vnDate = date.toLocaleDateString("vi-VN", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit" });
+      if (tz === "vn") return vnDate + " " + vnTime + " VN";
+      const krTime = date.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+      const krDate = date.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul", day: "2-digit", month: "2-digit" });
+      if (tz === "kr") return krDate + " " + krTime + " KR";
+      return vnDate + " " + vnTime + " VN / " + krTime + " KR";
     }
 
     function formatTimeOnly(time) {
       if (!time) return "--:--";
-      return new Date(time).toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit"
-      });
+      const tz = typeof currentTimezone !== "undefined" ? currentTimezone : "dual";
+      const date = new Date(time);
+      const vn = date.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+      const kr = date.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+      if (tz === "vn") return vn + " VN";
+      if (tz === "kr") return kr + " KR";
+      return vn + " VN / " + kr + " KR";
     }
 
     function formatRespawnMinutes(minutes) {
@@ -2552,6 +2576,7 @@
     }
 
     function formatSmartRespawnDate(time, now = getNow()) {
+      const tz = typeof currentTimezone !== "undefined" ? currentTimezone : "dual";
       if (!time) return "--:--";
       const target = new Date(time);
       const nowDate = new Date(now);
@@ -2560,7 +2585,17 @@
       const nowDateOnly = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
 
       const diffDays = Math.round((targetDateOnly - nowDateOnly) / (24 * 60 * 60 * 1000));
-      const timeStr = target.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const timeVN = target.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+      const timeKR = target.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+
+      let timeStr = "";
+      if (tz === "vn") {
+        timeStr = timeVN + ' <span style="font-size:10px;font-weight:700;opacity:0.85;">VN</span>';
+      } else if (tz === "kr") {
+        timeStr = timeKR + ' <span style="font-size:10px;font-weight:700;opacity:0.85;">KR</span>';
+      } else {
+        timeStr = timeVN + ' <span style="font-size:10px;font-weight:700;opacity:0.85;">VN</span> <span style="opacity:0.4;">/</span> ' + timeKR + ' <span style="font-size:10px;font-weight:700;opacity:0.85;">KR</span>';
+      }
 
       const isEn = currentLang === "en";
       const daysOfWeek = isEn
@@ -2699,8 +2734,22 @@
     }
 
     function renderClocks(now) {
-      elements.headerClock.textContent = formatClock(now);
-      elements.sidebarClock.textContent = formatClock(now);
+      const date = new Date(now);
+      const timeVN = date.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const timeKR = date.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+      if (elements.headerClock) {
+        if (tz === "vn") {
+          elements.headerClock.innerHTML = "🇻🇳 " + timeVN;
+        } else if (tz === "kr") {
+          elements.headerClock.innerHTML = "🇰🇷 " + timeKR;
+        } else {
+          elements.headerClock.innerHTML = "🇻🇳 " + timeVN + ' <span style="opacity:0.35;margin:0 2px;">·</span> 🇰🇷 ' + timeKR;
+        }
+      }
+      if (elements.sidebarClock) {
+        elements.sidebarClock.textContent = currentTimezone === "kr" ? ("🇰🇷 " + timeKR) : ("🇻🇳 " + timeVN);
+      }
     }
 
     function renderMetrics(now) {
@@ -5709,6 +5758,19 @@
       const btn = e.target.closest(".lang-btn");
       if (!btn) return;
       setLanguage(btn.dataset.lang);
+    });
+
+    document.getElementById("tzSwitcher")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".tz-btn");
+      if (!btn) return;
+      setTimezone(btn.dataset.tz);
+    });
+
+    document.querySelector(".clock-box")?.addEventListener("click", () => {
+      const nextTz = currentTimezone === "dual" ? "vn" : currentTimezone === "vn" ? "kr" : "dual";
+      setTimezone(nextTz);
+      const msg = nextTz === "dual" ? "🌐 Đã chọn múi giờ: Song song (VN / KR)" : nextTz === "vn" ? "🇻🇳 Đã chọn múi giờ: Việt Nam (UTC+7)" : "🇰🇷 Đã chọn múi giờ: Hàn Quốc (UTC+9 / KST)";
+      showToast(msg);
     });
 
     // ── Discord Settings Modal Event Handlers ──
@@ -8861,8 +8923,9 @@
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/đ/gi, "d")
+        .replace(/Đ/gi, "d")
         .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
+        .replace(/[^\p{L}\p{N}]/gu, "");
     }
 
     function attendanceOcrSimilarity(left, right) {
@@ -10001,43 +10064,183 @@
     function extractAttendanceCpOcrEntries(words, members) {
       const matched = new Map();
       const unmatched = [];
-      buildAttendanceCpOcrRows(words).forEach(row => {
-        const numberWords = row.words.filter(word => /\d/.test(word.text || ""));
-        if (!numberWords.length) return;
-        const numberWord = numberWords[numberWords.length - 1];
-        const combatPower = Number(String(numberWord.text || "").replace(/[^0-9]/g, ""));
-        if (!Number.isFinite(combatPower) || combatPower < 100) return;
-        const name = row.words
-          .filter(word => word.bbox.x1 < numberWord.bbox.x0 && /[\p{L}\p{N}]/u.test(word.text || ""))
-          .map(word => String(word.text || "").replace(/[^\p{L}\p{N}]/gu, ""))
-          .filter(Boolean).join(" ").trim();
-        if (!name) return;
-        const match = matchAttendanceCpOcrName(name, members);
-        if (!match) {
-          unmatched.push({ name, combatPower });
-          return;
+      const rows = buildAttendanceCpOcrRows(words);
+      const memberList = members || [];
+
+      rows.forEach(row => {
+        if (!row.words || !row.words.length) return;
+        const lineText = row.words.map(w => String(w.text || "").trim()).filter(Boolean).join(" ");
+        if (!lineText) return;
+
+        // 1. Tìm Lực Chiến (Combat Power) trong dòng
+        let combatPower = 0;
+        let cpWordIndex = -1;
+
+        // Ưu tiên 1: Số có định dạng M/k/tr hoặc có dấu phân cách nghìn (, .)
+        for (let i = row.words.length - 1; i >= 0; i--) {
+          const wText = String(row.words[i].text || "").trim();
+          if (i === 0 && /^#?\d{1,3}[.)]?$/.test(wText)) continue;
+          if (/^(?:lv\.?|level)\s*\d+$/i.test(wText)) continue;
+          if (i > 0 && /^(?:lv\.?|level)$/i.test(row.words[i - 1].text)) continue;
+          if (/^\d+\s*(?:h|m|d|s|ngày|giờ|phút)$/i.test(wText)) continue;
+          if (i < row.words.length - 1 && /^(?:h|m|d|s|ngày|giờ|phút|trước)$/i.test(row.words[i + 1].text)) continue;
+
+          if (/(?:\d+(?:[.,]\d+)?\s*(?:m|k|tr)|\d{1,3}(?:[,. ]\d{3})+|\d{4,10})/i.test(wText)) {
+            const parsed = parseCombatPowerInput(wText);
+            if (parsed > 0) {
+              combatPower = parsed;
+              cpWordIndex = i;
+              break;
+            }
+          }
         }
-        const previous = matched.get(match.member.id);
-        if (!previous || match.score > previous.score) matched.set(match.member.id, { member: match.member, sourceName: name, combatPower, score: match.score });
+
+        // Dự phòng: nếu chưa tìm thấy, lấy số bất kỳ >= 100 hợp lệ
+        if (!combatPower) {
+          for (let i = row.words.length - 1; i >= 0; i--) {
+            const wText = String(row.words[i].text || "").trim();
+            if (i === 0 && /^#?\d{1,3}[.)]?$/.test(wText)) continue;
+            if (/^(?:lv\.?|level)\s*\d+$/i.test(wText)) continue;
+            if (i > 0 && /^(?:lv\.?|level)$/i.test(row.words[i - 1].text)) continue;
+            if (/^\d+\s*(?:h|m|d|s|ngày|giờ|phút)$/i.test(wText)) continue;
+            const parsed = parseCombatPowerInput(wText);
+            if (parsed >= 100) {
+              combatPower = parsed;
+              cpWordIndex = i;
+              break;
+            }
+          }
+        }
+
+        // 2. Nhận diện Thành Viên trong danh sách của Guild
+        let bestMemberMatch = null;
+        const normLine = normalizeAttendanceOcrName(lineText);
+
+        for (const member of memberList) {
+          const normMem = normalizeAttendanceOcrName(member.name);
+          if (!normMem || normMem.length < 2) continue;
+
+          // So khớp chuỗi con chính xác
+          if (normLine.includes(normMem)) {
+            const score = 1.0;
+            if (!bestMemberMatch || score > bestMemberMatch.score) {
+              bestMemberMatch = { member, score, sourceName: member.name };
+            }
+          } else {
+            // So khớp từng từ hoặc cặp từ liền nhau
+            for (let i = 0; i < row.words.length; i++) {
+              if (i === cpWordIndex) continue;
+              const wNorm = normalizeAttendanceOcrName(row.words[i].text);
+              if (wNorm.length >= 2) {
+                const sim = attendanceOcrSimilarity(wNorm, normMem);
+                if (sim >= 0.72 && (!bestMemberMatch || sim > bestMemberMatch.score)) {
+                  bestMemberMatch = { member, score: sim, sourceName: row.words[i].text };
+                }
+              }
+              if (i < row.words.length - 1 && i + 1 !== cpWordIndex) {
+                const twoNorm = normalizeAttendanceOcrName(row.words[i].text + row.words[i + 1].text);
+                if (twoNorm.length >= 2) {
+                  const sim = attendanceOcrSimilarity(twoNorm, normMem);
+                  if (sim >= 0.72 && (!bestMemberMatch || sim > bestMemberMatch.score)) {
+                    bestMemberMatch = { member, score: sim, sourceName: row.words[i].text + " " + row.words[i + 1].text };
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Dự phòng so khớp qua matchAttendanceCpOcrName
+        if (!bestMemberMatch && cpWordIndex >= 0) {
+          const namePart = row.words
+            .filter((w, idx) => idx !== cpWordIndex && w.bbox.x1 < (row.words[cpWordIndex]?.bbox?.x0 || Infinity) && /[\p{L}\p{N}]/u.test(w.text || ""))
+            .map(w => String(w.text || "").replace(/[^\p{L}\p{N}]/gu, ""))
+            .filter(Boolean).join(" ").trim();
+          if (namePart) {
+            const match = matchAttendanceCpOcrName(namePart, memberList);
+            if (match) bestMemberMatch = { member: match.member, score: match.score, sourceName: namePart };
+          }
+        }
+
+        if (bestMemberMatch) {
+          const previous = matched.get(bestMemberMatch.member.id);
+          if (!previous || bestMemberMatch.score > previous.score || (previous.combatPower === 0 && combatPower > 0)) {
+            matched.set(bestMemberMatch.member.id, {
+              member: bestMemberMatch.member,
+              sourceName: bestMemberMatch.sourceName || bestMemberMatch.member.name,
+              combatPower: combatPower || previous?.combatPower || 0,
+              score: bestMemberMatch.score
+            });
+          }
+        } else if (combatPower > 0) {
+          // Dòng không khớp thành viên đã có nhưng có lực chiến: làm sạch tên để hiển thị danh sách chưa khớp
+          const nonCpWords = row.words.filter((_, idx) => idx !== cpWordIndex);
+          const rawName = nonCpWords
+            .map(w => w.text)
+            .join(" ")
+            .replace(/^#?\s*\d{1,3}(?:[.)\-:]|\s+)\s*/i, "")
+            .replace(/\b(Chủ Bang|Chủ Guild|Bang Chủ|Phó Bang|Phó Guild|Thư Ký|Call Boss|Note Boss|Tinh Anh|Thành Viên|Hội Trưởng|Hội Phó|Guild Master|Leader|Officer|Elder|Member|Elite|Admin|Mod)\b/giu, "")
+            .replace(/\bLv\.?\s*\d+\b|\bLevel\s*\d+\b/giu, "")
+            .replace(/\s+(?:Online|Offline|Trực tuyến|Ngoại tuyến|\d+\s*(?:ngày|giờ|phút|h|m|d)\s*trước).*$/iu, "")
+            .replace(/[^\p{L}\p{N} _-]/gu, "")
+            .trim();
+          if (rawName && rawName.length >= 2 && /\p{L}/u.test(rawName)) {
+            unmatched.push({ name: rawName, combatPower });
+          }
+        }
       });
+
       return { matched: [...matched.values()], unmatched };
     }
 
     async function recognizeAttendanceCpImage(Tesseract, file, logger) {
       const { canvas, context } = await prepareAttendanceOcrCanvas(file);
-      const contrast = document.createElement("canvas");
-      contrast.width = canvas.width;
-      contrast.height = canvas.height;
-      const contrastContext = contrast.getContext("2d");
-      const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-      for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
-        const luminance = pixels.data[pixel] * 0.2126 + pixels.data[pixel + 1] * 0.7152 + pixels.data[pixel + 2] * 0.0722;
-        const value = 255 - Math.max(0, Math.min(255, (luminance - 45) * 5));
-        pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
+
+      // Xác định ngôn ngữ: nếu guild có thành viên tên Hàn thì tải thêm kor
+      const members = getActiveWeek()?.members || [];
+      const hasKorean = members.some(m => /[\uAC00-\uD7AF]/.test(m.name || ""));
+      const targetLang = hasKorean ? "kor+vie+eng" : "vie+eng";
+
+      let words = [];
+      try {
+        const result = await Tesseract.recognize(canvas, targetLang, { logger });
+        words = collectAttendanceOcrWords(result?.data);
+      } catch (err) {
+        console.warn("Tesseract multi-lang recognize failed, falling back to eng:", err);
+        try {
+          const fallback = await Tesseract.recognize(canvas, "eng", { logger });
+          words = collectAttendanceOcrWords(fallback?.data);
+        } catch (e2) {
+          console.error("Tesseract recognize failed:", e2);
+          throw e2;
+        }
       }
-      contrastContext.putImageData(pixels, 0, 0);
-      const result = await Tesseract.recognize(contrast, "eng", { tessedit_pageseg_mode: "11", logger });
-      return collectAttendanceOcrWords(result?.data);
+
+      // Nếu số từ nhận diện quá ít (dưới 5 từ do ảnh nền tối/tương phản yếu), chạy thêm lượt tăng tương phản
+      if (words.length < 5) {
+        try {
+          const contrast = document.createElement("canvas");
+          contrast.width = canvas.width;
+          contrast.height = canvas.height;
+          const contrastContext = contrast.getContext("2d");
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+          for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
+            const luminance = pixels.data[pixel] * 0.299 + pixels.data[pixel + 1] * 0.587 + pixels.data[pixel + 2] * 0.114;
+            const value = luminance > 120 ? 0 : 255;
+            pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
+          }
+          contrastContext.putImageData(pixels, 0, 0);
+          const secondResult = await Tesseract.recognize(contrast, "eng");
+          const secondWords = collectAttendanceOcrWords(secondResult?.data);
+          if (secondWords.length > words.length) {
+            words = secondWords;
+          }
+        } catch (e) {
+          console.warn("Secondary contrast pass failed:", e);
+        }
+      }
+
+      return words;
     }
 
     let attendanceMemberImageSession = 0;
@@ -10051,15 +10254,38 @@
 
     function extractAttendanceNewMembers(words) {
       return buildAttendanceCpOcrRows(words).flatMap(row => {
-        const line = row.words.map(word => String(word.text).trim()).join(" ")
+        let line = row.words.map(word => String(word.text).trim()).join(" ")
           .replace(/\s+[x×]\s*\d+(?:[.,]\d+)?$/iu, "");
-        const match = line.match(/^(.+?)\s+(\d+(?:[.,]\d+)?\s*(?:tr|[km])|\d{1,3}(?:[., ]\d{3})+|\d+)\s*(?:CP)?$/iu);
-        if (!match) return [];
-        const name = match[1].replace(/^#?\d{1,3}[.)]?\s+(?=\p{L})/u, "")
-          .replace(/(?:\s+(?:CP|lực chiến))?\s*[:|]?\s*$/iu, "").trim();
-        const amount = /(?:tr|[km])$/i.test(match[2]) ? match[2].replace(",", ".") : match[2].replace(/[., ]/g, "");
-        const combatPower = parseCombatPowerInput(amount);
-        return /\p{L}/u.test(name) && name.length <= 40 && Number.isSafeInteger(combatPower) && combatPower > 0
+        if (!line.trim()) return [];
+
+        // Loại bỏ số thứ tự / Rank ở đầu dòng (ví dụ: 1, #1., Top 1:)
+        line = line.replace(/^#?\s*\d{1,3}(?:[.)\-:]|\s+)\s*/i, "").replace(/^\bTop\s*\d+\s*[:\-.]?\s+/i, "");
+
+        // Loại bỏ trạng thái online / offline / thời gian ở cuối dòng
+        line = line.replace(/\s+(?:Online|Offline|Trực tuyến|Ngoại tuyến|\d+\s*(?:ngày|giờ|phút|giây|h|m|d|s)\s*trước).*$/iu, "");
+
+        // Loại bỏ chức danh phổ biến trong bang
+        line = line.replace(/\b(Chủ Bang|Chủ Guild|Bang Chủ|Phó Bang|Phó Guild|Thư Ký|Call Boss|Note Boss|Tinh Anh|Thành Viên|Hội Trưởng|Hội Phó|Guild Master|Leader|Officer|Elder|Member|Elite|Admin|Mod)\b/giu, "");
+
+        // Loại bỏ cấp độ (Lv.85, Level 90)
+        line = line.replace(/\bLv\.?\s*\d+\b|\bLevel\s*\d+\b/giu, "");
+
+        // Trích xuất Lực Chiến
+        let combatPower = 0;
+        const cpMatch = line.match(/(?:^|\s)(?:CP\s*[:=]?\s*)?(\d+(?:[.,]\d+)?\s*(?:m|k|tr)|\d{1,3}(?:[,. ]\d{3})+|\d{4,10})\s*(?:CP)?(?:\s|$)/iu);
+        if (cpMatch) {
+          combatPower = parseCombatPowerInput(cpMatch[1]);
+          line = line.replace(cpMatch[0], " ");
+        }
+
+        // Tên thành viên là phần chữ còn lại
+        const name = line.replace(/^#?\d{1,3}[.)]?\s+(?=\p{L})/u, "")
+          .replace(/(?:\s+(?:CP|lực chiến))?\s*[:|]?\s*$/iu, "")
+          .replace(/[^\p{L}\p{N} _-]/gu, "")
+          .replace(/\s+/g, " ")
+          .trim();
+
+        return /\p{L}/u.test(name) && name.length >= 2 && name.length <= 40 && Number.isSafeInteger(combatPower)
           ? [{ name, combatPower }] : [];
       });
     }
@@ -10076,20 +10302,23 @@
     }
 
     function queueAttendanceMemberImages(files) {
-      const imageFiles = Array.from(files).filter(file => ["image/png", "image/jpeg", "image/webp"].includes(file.type));
+      const imageFiles = Array.from(files).filter(file =>
+        String(file?.type || "").startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file?.name || "")
+      );
       const modal = document.getElementById("attMemberModal");
+      if (!attendanceMemberImageWeekId) attendanceMemberImageWeekId = getActiveWeek()?.id;
       if (!isAdmin("attendance") || !modal.classList.contains("open") || !attendanceMemberImageWeekId) return;
       const status = document.getElementById("attMemberImageStatus");
       status.hidden = false;
       if (!imageFiles.length) {
-        status.textContent = "Hãy chọn ảnh PNG, JPG hoặc WebP.";
+        status.textContent = "Hãy chọn ảnh hợp lệ (PNG, JPG, WebP).";
         return;
       }
       const session = attendanceMemberImageSession;
       const current = () => session === attendanceMemberImageSession && modal.classList.contains("open")
         && isAdmin("attendance") && getActiveWeek().id === attendanceMemberImageWeekId;
       const rows = document.getElementById("attMemberImageRows");
-      status.textContent = "Đang chờ đọc ảnh…";
+      status.textContent = "Đang tải bộ nhận diện chữ (OCR)…";
       attendanceMemberImageQueue = attendanceMemberImageQueue.then(async () => {
         if (!current()) return;
         const Tesseract = await loadAttendanceOcrLibrary();
@@ -10171,8 +10400,11 @@
 
     async function analyzeAttendanceCpImages(files) {
       if (!isAdmin("attendance")) return;
-      const imageFiles = [...(files || [])].filter(file => String(file?.type || "").startsWith("image/"));
+      const imageFiles = [...(files || [])].filter(file =>
+        String(file?.type || "").startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file?.name || "")
+      );
       if (!imageFiles.length) return;
+      setAttendanceCpImageProgress(10, "Đang tải bộ nhận diện chữ (OCR)…");
       const session = ++attendanceCpOcrSession;
       const members = getActiveWeek()?.members || [];
       const allMatched = new Map();
@@ -11972,6 +12204,7 @@
     initServerListSync();
     updateDiscordButtonUI();
     setLanguage(currentLang);
+    setTimezone(currentTimezone);
     updateRoleUI();
     render();
     initAttendanceEvents();

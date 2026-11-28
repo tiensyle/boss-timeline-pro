@@ -126,6 +126,17 @@
               🇬🇧 EN
             </button>
           </div>
+          <div class="tz-switcher" id="tzSwitcher" role="radiogroup" aria-label="Múi giờ / Timezone">
+            <button type="button" class="tz-btn active" data-tz="dual" title="Hiển thị song song giờ Việt Nam (UTC+7) và giờ Hàn Quốc (UTC+9 / KST)">
+              🌐 VN / KR
+            </button>
+            <button type="button" class="tz-btn" data-tz="vn" title="Múi giờ Việt Nam (UTC+7)">
+              🇻🇳 VN
+            </button>
+            <button type="button" class="tz-btn" data-tz="kr" title="Múi giờ Hàn Quốc (UTC+9 / KST)">
+              🇰🇷 KR
+            </button>
+          </div>
           <div class="role-switcher" role="radiogroup" aria-label="Quyền truy cập">
 
             <button type="button" class="role-btn active" data-role="admin" title="Quyền Quản trị viên (Toàn quyền)">
@@ -1951,6 +1962,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
   <script src="firebase-config.js"></script>
   <script src="assets/recovery.js?v=20261117-attendance-save"></script>
   <script src="assets/app.js?v=20261117-attendance-save"></script>
