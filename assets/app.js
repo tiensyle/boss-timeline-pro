@@ -261,6 +261,7 @@
         btn.classList.toggle("active", btn.dataset.tz === tz);
       });
       renderClocks(getNow());
+      lastRenderedGridKey = "";
       render();
     }
 
@@ -2734,6 +2735,7 @@
     }
 
     function renderClocks(now) {
+      const tz = typeof currentTimezone !== "undefined" ? currentTimezone : "dual";
       const date = new Date(now);
       const timeVN = date.toLocaleTimeString("vi-VN", { timeZone: "Asia/Bangkok", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
       const timeKR = date.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -2748,7 +2750,7 @@
         }
       }
       if (elements.sidebarClock) {
-        elements.sidebarClock.textContent = currentTimezone === "kr" ? ("🇰🇷 " + timeKR) : ("🇻🇳 " + timeVN);
+        elements.sidebarClock.textContent = tz === "kr" ? ("🇰🇷 " + timeKR) : ("🇻🇳 " + timeVN);
       }
     }
 
