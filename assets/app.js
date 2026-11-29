@@ -9072,16 +9072,24 @@
       const best = ranked[0];
       const secondScore = ranked[1]?.score || 0;
       const isHangulToken = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/.test(token);
+      const isCjkToken = /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(token);
       const threshold = isHangulToken && token.length >= 5 && (best?.score - secondScore >= 0.15)
         ? 0.62
-        : (token.length <= 4 ? 0.86 : token.length <= 6 ? 0.78 : 0.72);
+        : isCjkToken && token.length >= 3 && (best?.score - secondScore >= 0.18)
+          ? 0.66
+          : (token.length <= 4 ? 0.86 : token.length <= 6 ? 0.78 : 0.72);
       if (!best || best.score < threshold || (best.score < 1 && best.score - secondScore < 0.08)) return null;
       return best;
     }
 
-    function getAttendanceOcrLanguage(members = []) {
-      const hasKorean = (members || []).some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || ""));
-      return hasKorean ? "kor+vie+eng" : "vie+eng";
+    function getAttendanceOcrLanguage(members = [], options = {}) {
+      const hasKorean = options.includeKorean || (members || []).some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || ""));
+      const hasChinese = options.includeChinese || (members || []).some(m => /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(m.name || ""));
+      const langs = [];
+      if (hasKorean) langs.push("kor");
+      if (hasChinese) langs.push("chi_sim");
+      langs.push("vie", "eng");
+      return langs.join("+");
     }
 
     function loadAttendanceOcrLibrary() {
@@ -9432,13 +9440,12 @@
           const file = files[index];
           setAttendanceOcrProgress(index / files.length * 100, `Đang đọc ảnh ${index + 1}/${files.length}: ${file.name}`);
           const { canvas, context } = await prepareAttendanceOcrCanvas(file);
-          const targetLang = getAttendanceOcrLanguage(members);
+          const baseLang = "vie+eng";
           const recognizeWithFallback = async (imageSource, options = {}) => {
             try {
-              return await Tesseract.recognize(imageSource, targetLang, options);
+              return await Tesseract.recognize(imageSource, baseLang, options);
             } catch (err) {
-              if (targetLang === "eng") throw err;
-              console.warn(`Tesseract ${targetLang} recognize failed, falling back to eng:`, err);
+              console.warn(`Tesseract ${baseLang} recognize failed, falling back to eng:`, err);
               return await Tesseract.recognize(imageSource, "eng", options);
             }
           };
@@ -9449,7 +9456,7 @@
                 const total = ((index + (message.progress || 0)) / files.length) * 100;
                 setAttendanceOcrProgress(total, `Đang nhận diện ảnh ${index + 1}/${files.length}… ${Math.round((message.progress || 0) * 100)}%`);
               } else if (message.status && message.status.includes("loading")) {
-                setAttendanceOcrProgress((index / files.length) * 100, `Đang tải dữ liệu ngôn ngữ (${targetLang})…`);
+                setAttendanceOcrProgress((index / files.length) * 100, `Đang tải dữ liệu ngôn ngữ (${baseLang})…`);
               }
             }
           });
@@ -9515,13 +9522,25 @@
           // Dedicated Korean-only pass when Korean members are still missing (avoids Latin bias in kor+vie+eng).
           const hasMissingKorean = members.some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || "") && !detected.has(m.id));
           if (hasMissingKorean) {
-            setAttendanceOcrProgress(((index + 0.85) / files.length) * 100, `Đang quét bổ sung tên tiếng Hàn (${index + 1}/${files.length})…`);
+            setAttendanceOcrProgress(((index + 0.82) / files.length) * 100, `Đang quét bổ sung tên tiếng Hàn (${index + 1}/${files.length})…`);
             try {
               const korPass = await Tesseract.recognize(contrast, "kor", { tessedit_pageseg_mode: "11" });
               if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
               processOcrWords(collectAttendanceOcrWords(korPass?.data));
             } catch (err) {
               console.warn("Tesseract kor-only pass failed:", err);
+            }
+          }
+          // Dedicated Chinese-only pass when Chinese members are still missing.
+          const hasMissingChinese = members.some(m => /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(m.name || "") && !detected.has(m.id));
+          if (hasMissingChinese) {
+            setAttendanceOcrProgress(((index + 0.9) / files.length) * 100, `Đang quét bổ sung tên tiếng Trung (${index + 1}/${files.length})…`);
+            try {
+              const chiPass = await Tesseract.recognize(contrast, "chi_sim", { tessedit_pageseg_mode: "11" });
+              if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
+              processOcrWords(collectAttendanceOcrWords(chiPass?.data));
+            } catch (err) {
+              console.warn("Tesseract chi_sim-only pass failed:", err);
             }
           }
         }
@@ -9808,8 +9827,8 @@
         if (!identityUnchanged && existing.has(key)) {
           errEl.textContent = `Trùng tên nhân vật “${candidate.name}” trên ${getServerNameById(serverId)} trong tuần này. Hãy sửa tên hoặc bỏ dòng bị trùng trước khi lưu.`;
         } else if ((imported || attendanceMemberImageFilled)
-          && (!key || !Number.isSafeInteger(candidate.combatPower) || candidate.combatPower <= 0)) {
-          errEl.textContent = `Kiểm tra dòng “${candidate.name || "chưa có tên"}”. Cần có tên và lực chiến lớn hơn 0.`;
+          && (!key || !Number.isSafeInteger(candidate.combatPower) || candidate.combatPower < 0)) {
+          errEl.textContent = `Kiểm tra dòng “${candidate.name || "chưa có tên"}”. Cần có tên và lực chiến hợp lệ (>= 0).`;
         } else {
           existing.add(key);
           continue;
@@ -10171,6 +10190,12 @@
           row = { centerY, height, words: [] };
           rows.push(row);
         }
+        const wText = String(word.text || "").trim();
+        const isDupWord = row.words.some(existing =>
+          String(existing.text || "").trim() === wText
+          && Math.min(existing.bbox.x1, word.bbox.x1) > Math.max(existing.bbox.x0, word.bbox.x0)
+        );
+        if (isDupWord) return;
         row.words.push(word);
         row.centerY = row.words.reduce((sum, item) => sum + (item.bbox.y0 + item.bbox.y1) / 2, 0) / row.words.length;
         row.height = Math.max(row.height, height);
@@ -10310,49 +10335,109 @@
       return { matched: [...matched.values()], unmatched };
     }
 
-    async function recognizeAttendanceCpImage(Tesseract, file, logger) {
+    function mergeAsianOcrWordsIntoRows(baseWords, asianWords, scriptRegex) {
+      const baseRows = buildAttendanceCpOcrRows(baseWords);
+      const asianRows = buildAttendanceCpOcrRows(asianWords);
+      const usedBaseRows = new Set();
+      const mergedWords = [];
+      const avgConf = row => row.words.reduce((sum, w) => sum + (Number(w.confidence) || 0), 0) / Math.max(1, row.words.length);
+      const isCleanLatinRow = row => {
+        const text = row.words.map(w => String(w.text || "").trim()).join(" ").trim();
+        const letters = (text.match(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/g) || []).length;
+        return letters >= 2 && avgConf(row) >= 55 && /^[A-Za-z\u00C0-\u024F\u1E00-\u1EFF0-9 _\-ツシ]+$/.test(text);
+      };
+
+      asianRows.forEach(aRow => {
+        const aText = aRow.words.map(w => String(w.text || "").trim()).join(" ");
+        const scriptMatches = (aText.match(new RegExp(scriptRegex.source, "g")) || []).length;
+        if (scriptMatches < 2) return;
+        const matchIdx = baseRows.findIndex((bRow, idx) =>
+          !usedBaseRows.has(idx) && Math.abs(bRow.centerY - aRow.centerY) <= Math.max(12, Math.min(bRow.height, aRow.height) * 0.85)
+        );
+        if (matchIdx >= 0) {
+          const bRow = baseRows[matchIdx];
+          const bText = bRow.words.map(w => String(w.text || "").trim()).join(" ");
+          // Never overwrite an already-recognized Hangul/CJK row or a high-confidence Latin/Vietnamese row.
+          if (/[\uAC00-\uD7AF\u4E00-\u9FFF]/.test(bText) || isCleanLatinRow(bRow)) return;
+          usedBaseRows.add(matchIdx);
+          const cpWords = bRow.words.filter(w => /(?:\d+(?:[.,]\d+)?\s*(?:m|k|tr)|\d{1,3}(?:[,. ]\d{3})+|\d{4,10})/i.test(String(w.text || "").trim()));
+          const asianNameWords = aRow.words.filter(w => !/(?:\d+(?:[.,]\d+)?\s*(?:m|k|tr)|\d{1,3}(?:[,. ]\d{3})+|\d{4,10})/i.test(String(w.text || "").trim()));
+          mergedWords.push(...asianNameWords, ...(cpWords.length ? cpWords : []));
+        } else {
+          mergedWords.push(...aRow.words);
+        }
+      });
+
+      baseRows.forEach((bRow, idx) => {
+        if (!usedBaseRows.has(idx)) mergedWords.push(...bRow.words);
+      });
+      return mergedWords;
+    }
+
+    async function recognizeAttendanceCpImage(Tesseract, file, logger, options = {}) {
       const { canvas, context } = await prepareAttendanceOcrCanvas(file);
-
-      // Xác định ngôn ngữ: nếu guild có thành viên tên Hàn thì tải thêm kor
       const members = getActiveWeek()?.members || [];
-      const targetLang = getAttendanceOcrLanguage(members);
+      const needKor = Boolean(options.includeKorean || members.some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || "")));
+      const needChi = Boolean(options.includeChinese || members.some(m => /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(m.name || "")));
 
+      // Pass 1: Pure "vie+eng" so Vietnamese/Latin names (e.g. X?p) & CP numbers are never distorted by Asian models.
       let words = [];
       try {
-        const result = await Tesseract.recognize(canvas, targetLang, { logger });
+        const result = await Tesseract.recognize(canvas, "vie+eng", { logger });
         words = collectAttendanceOcrWords(result?.data);
       } catch (err) {
-        console.warn("Tesseract multi-lang recognize failed, falling back to eng:", err);
+        console.warn("Tesseract vie+eng recognize failed, falling back to eng:", err);
+        const fallback = await Tesseract.recognize(canvas, "eng", { logger });
+        words = collectAttendanceOcrWords(fallback?.data);
+      }
+
+      // Contrast canvas for dark-mode game UIs
+      const contrast = document.createElement("canvas");
+      contrast.width = canvas.width;
+      contrast.height = canvas.height;
+      const contrastContext = contrast.getContext("2d");
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
+        const luminance = pixels.data[pixel] * 0.2126 + pixels.data[pixel + 1] * 0.7152 + pixels.data[pixel + 2] * 0.0722;
+        const value = 255 - Math.max(0, Math.min(255, (luminance - 45) * 5));
+        pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
+      }
+      contrastContext.putImageData(pixels, 0, 0);
+
+      // Pass 2: If few words found on dark background, retry "vie+eng" on contrast canvas
+      if (words.length < 5) {
         try {
-          const fallback = await Tesseract.recognize(canvas, "eng", { logger });
-          words = collectAttendanceOcrWords(fallback?.data);
-        } catch (e2) {
-          console.error("Tesseract recognize failed:", e2);
-          throw e2;
+          const secondResult = await Tesseract.recognize(contrast, "vie+eng").catch(() => Tesseract.recognize(contrast, "eng"));
+          const secondWords = collectAttendanceOcrWords(secondResult?.data);
+          if (secondWords.length > words.length) words = secondWords;
+        } catch (e) {
+          console.warn("Secondary contrast pass failed:", e);
         }
       }
 
-      // Nếu số từ nhận diện quá ít (dưới 5 từ do ảnh nền tối/tương phản yếu), chạy thêm lượt tăng tương phản
-      if (words.length < 5) {
+      // Pass 3: Dedicated Korean pass ? only replaces rows where Hangul is detected
+      if (needKor) {
         try {
-          const contrast = document.createElement("canvas");
-          contrast.width = canvas.width;
-          contrast.height = canvas.height;
-          const contrastContext = contrast.getContext("2d");
-          const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-          for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
-            const luminance = pixels.data[pixel] * 0.299 + pixels.data[pixel + 1] * 0.587 + pixels.data[pixel + 2] * 0.114;
-            const value = luminance > 120 ? 0 : 255;
-            pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
-          }
-          contrastContext.putImageData(pixels, 0, 0);
-          const secondResult = await Tesseract.recognize(contrast, "eng");
-          const secondWords = collectAttendanceOcrWords(secondResult?.data);
-          if (secondWords.length > words.length) {
-            words = secondWords;
+          const korResult = await Tesseract.recognize(contrast, "kor");
+          const korWords = collectAttendanceOcrWords(korResult?.data);
+          if (korWords.length) {
+            words = mergeAsianOcrWordsIntoRows(words, korWords, /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/);
           }
         } catch (e) {
-          console.warn("Secondary contrast pass failed:", e);
+          console.warn("Korean OCR pass failed:", e);
+        }
+      }
+
+      // Pass 4: Dedicated Chinese pass ? only replaces rows where CJK is detected
+      if (needChi) {
+        try {
+          const chiResult = await Tesseract.recognize(contrast, "chi_sim");
+          const chiWords = collectAttendanceOcrWords(chiResult?.data);
+          if (chiWords.length) {
+            words = mergeAsianOcrWordsIntoRows(words, chiWords, /[\u4E00-\u9FFF\u3400-\u4DBF]/);
+          }
+        } catch (e) {
+          console.warn("Chinese OCR pass failed:", e);
         }
       }
 
@@ -10398,6 +10483,8 @@
         const name = line.replace(/^#?\d{1,3}[.)]?\s+(?=\p{L})/u, "")
           .replace(/(?:\s+(?:CP|lực chiến))?\s*[:|]?\s*$/iu, "")
           .replace(/[^\p{L}\p{N} _-]/gu, "")
+          .replace(/([\uAC00-\uD7AF])\s+(?=[\uAC00-\uD7AF])/g, "$1")
+          .replace(/([\u4E00-\u9FFF\u3400-\u4DBF])\s+(?=[\u4E00-\u9FFF\u3400-\u4DBF])/g, "$1")
           .replace(/\s+/g, " ")
           .trim();
 
@@ -10444,16 +10531,33 @@
           if (!current()) return;
           status.textContent = `Đang đọc ảnh ${index + 1}/${imageFiles.length}…`;
           try {
-            const words = await recognizeAttendanceCpImage(Tesseract, file);
+            const words = await recognizeAttendanceCpImage(Tesseract, file, undefined, { includeKorean: true, includeChinese: true });
             if (!current()) return;
+            const weekMembers = getActiveWeek()?.members || [];
+            const selectedServerId = document.getElementById("attMemberServerSelect")?.value || "";
+            const existingMap = new Map();
+            weekMembers.forEach(member => {
+              const mKey = attendanceMemberNameKey(member.name || "");
+              if (!mKey) return;
+              const mServerId = getMemberServerId(member);
+              const prev = existingMap.get(mKey);
+              if (!prev || mServerId === selectedServerId) {
+                existingMap.set(mKey, { serverId: mServerId, serverName: getMemberServerName(member) });
+              }
+            });
             for (const item of extractAttendanceNewMembers(words)) {
               const key = attendanceMemberNameKey(item.name);
               if (seen.has(key)) continue;
               seen.add(key);
-              rows.insertAdjacentHTML("beforeend", `<div class="att-cp-image-match-row">
-                <input type="checkbox" checked aria-label="Chọn ${escapeHtml(item.name)}">
+              const isDup = existingMap.has(key);
+              const dupBadge = isDup
+                ? `<span class="att-member-dup-badge" style="grid-column:2 / -1;justify-self:start;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;background:rgba(239,68,68,0.14);color:var(--red);border:1px solid rgba(239,68,68,0.35);">⚠️ Đã có (trùng)</span>`
+                : "";
+              rows.insertAdjacentHTML("beforeend", `<div class="att-cp-image-match-row" style="${isDup ? "opacity:0.68;" : ""}">
+                <input type="checkbox" ${isDup ? "" : "checked"} aria-label="Chọn ${escapeHtml(item.name)}">
                 <input type="text" class="att-cp-image-value" data-member-image-name maxlength="40" aria-label="Tên thành viên từ ảnh" value="${escapeHtml(item.name)}">
                 <input type="text" class="att-cp-image-value" data-member-image-cp aria-label="Lực chiến từ ảnh" value="${item.combatPower}">
+                ${dupBadge}
               </div>`);
             }
           } catch (error) {
@@ -10463,12 +10567,16 @@
         }
         if (!current()) return;
         const count = rows.childElementCount;
+        const selectedCount = rows.querySelectorAll('input[type="checkbox"]:checked').length;
+        const dupCount = count - selectedCount;
         document.getElementById("attMemberImageResults").hidden = !count;
-        status.textContent = count ? `Đã nhận diện ${count} dòng. Hãy kiểm tra trước khi lưu.` : "Chưa nhận diện được tên và lực chiến. Hãy thử ảnh rõ hơn.";
+        status.textContent = count
+          ? `Đã nhận diện ${count} dòng (${selectedCount} mới${dupCount ? `, ${dupCount} trùng tên đã tự bỏ chọn` : ""}). Hãy kiểm tra trước khi lưu.`
+          : "Chưa nhận diện được tên và lực chiến. Hãy thử ảnh rõ hơn.";
         if (failures) status.textContent += ` Không đọc được ${failures} ảnh.`;
         const name = document.getElementById("attMemberNameInput");
         const cp = document.getElementById("attMemberCpInput");
-        if (count === 1 && !name.value.trim() && !cp.value.trim()) {
+        if (count === 1 && selectedCount === 1 && !name.value.trim() && !cp.value.trim()) {
           const candidate = rows.querySelector("[data-member-image-name]").value;
           const server = document.getElementById("attMemberServerSelect").value;
           if (getActiveWeek().members.some(member => member.serverId === server && attendanceMemberNameKey(member.name) === attendanceMemberNameKey(candidate))) return;
@@ -12251,6 +12359,22 @@
         });
       });
       document.getElementById("attActivityPointsInput")?.addEventListener("input", updateAttendanceActivityPointPreview);
+      document.getElementById("attActivityPeriodDay")?.addEventListener("change", (e) => {
+        const night = document.getElementById("attActivityPeriodNight");
+        if (e.target.checked) {
+          if (night) night.checked = false;
+        } else if (!night?.checked) {
+          e.target.checked = true;
+        }
+      });
+      document.getElementById("attActivityPeriodNight")?.addEventListener("change", (e) => {
+        const day = document.getElementById("attActivityPeriodDay");
+        if (e.target.checked) {
+          if (day) day.checked = false;
+        } else if (!day?.checked) {
+          e.target.checked = true;
+        }
+      });
 
       // Image OCR attendance modal
       document.getElementById("closeAttOcrModal")?.addEventListener("click", closeAttendanceOcrModal);

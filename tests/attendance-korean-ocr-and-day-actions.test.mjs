@@ -21,6 +21,8 @@ test("attendance OCR language enables Korean when guild has Korean member names"
   assert.equal(ctx.getAttendanceOcrLanguage([{ name: "Xộp" }, { name: "Hangltt" }]), "vie+eng");
   assert.equal(ctx.getAttendanceOcrLanguage([{ name: "Xộp" }, { name: "안중근" }]), "kor+vie+eng");
   assert.equal(ctx.getAttendanceOcrLanguage([{ name: "천여운" }]), "kor+vie+eng");
+  assert.equal(ctx.getAttendanceOcrLanguage([{ name: "龙哥" }]), "chi_sim+vie+eng");
+  assert.equal(ctx.getAttendanceOcrLanguage([{ name: "천여운" }, { name: "龙哥" }]), "kor+chi_sim+vie+eng");
 });
 
 test("attendance OCR matches Korean character names", () => {
@@ -41,12 +43,36 @@ test("formatAttendanceDateLabel formats date with Vietnamese weekday and full ye
   assert.equal(ctx.formatAttendanceDateLabel(new Date(2026, 10, 29)), "CN 29/11/2026");
 });
 
-test("analyzeAttendanceOcrFiles uses multi-lang OCR instead of hardcoded eng", () => {
+test("analyzeAttendanceOcrFiles uses pure vie+eng base pass plus dedicated kor and chi_sim passes", () => {
   const fnStart = source.indexOf("async function analyzeAttendanceOcrFiles(");
   const fnEnd = source.indexOf("function applyAttendanceOcrReview(");
   assert.ok(fnStart !== -1 && fnEnd > fnStart);
   const body = source.slice(fnStart, fnEnd);
-  assert.ok(body.includes("getAttendanceOcrLanguage(members)"));
+  assert.ok(body.includes('const baseLang = "vie+eng"'));
+  assert.ok(body.includes('Tesseract.recognize(contrast, "kor"'));
+  assert.ok(body.includes('Tesseract.recognize(contrast, "chi_sim"'));
   assert.ok(!body.includes('Tesseract.recognize(canvas, "eng"'));
   assert.ok(!body.includes("Tesseract.recognize(contrast, 'eng'"));
+});
+
+test("mergeAsianOcrWordsIntoRows protects Latin/Vietnamese and Hangul rows from being overwritten", () => {
+  const ctx = load(["buildAttendanceCpOcrRows", "mergeAsianOcrWordsIntoRows"]);
+  const baseWords = [
+    { text: "CHECKENBALL", confidence: 88, bbox: { x0: 10, y0: 10, x1: 120, y1: 30 } },
+    { text: "garbled_kor", confidence: 20, bbox: { x0: 10, y0: 60, x1: 70, y1: 80 } },
+    { text: "200,000", confidence: 90, bbox: { x0: 200, y0: 60, x1: 280, y1: 80 } },
+    { text: "garbled_chi", confidence: 18, bbox: { x0: 10, y0: 110, x1: 70, y1: 130 } }
+  ];
+  const korWords = [
+    { text: "애 60648 시 L", confidence: 30, bbox: { x0: 10, y0: 10, x1: 120, y1: 30 } },
+    { text: "유관순", confidence: 75, bbox: { x0: 10, y0: 60, x1: 80, y1: 80 } }
+  ];
+  const chiWords = [
+    { text: "只如人金", confidence: 40, bbox: { x0: 10, y0: 60, x1: 80, y1: 80 } },
+    { text: "龙哥哥", confidence: 75, bbox: { x0: 10, y0: 110, x1: 80, y1: 130 } }
+  ];
+  const afterKor = ctx.mergeAsianOcrWordsIntoRows(baseWords, korWords, /[\uAC00-\uD7AF]/);
+  const afterChi = ctx.mergeAsianOcrWordsIntoRows(afterKor, chiWords, /[\u4E00-\u9FFF]/);
+  const rows = ctx.buildAttendanceCpOcrRows(afterChi).map(r => r.words.map(w => w.text).join(" "));
+  assert.deepEqual([...rows].sort(), ["CHECKENBALL", "유관순 200,000", "龙哥哥"].sort());
 });
