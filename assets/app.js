@@ -26,18 +26,22 @@
       }
     }
 
-    let serverList = loadServerList();
-    const urlServerId = getQueryParam("sv") || getQueryParam("server");
-    let currentServerId = urlServerId && serverList.some(s => s.id === urlServerId)
-      ? urlServerId
-      : (localStorage.getItem(STORAGE_CURRENT_SERVER_KEY) || "s1");
-
-    // Neu urlServerId hop le nhung chua co trong serverList -> tu them vao
-    if (urlServerId && !serverList.some(s => s.id === urlServerId)) {
-      serverList.push({ id: urlServerId, name: "Server " + urlServerId.toUpperCase(), icon: "🌐" });
-      currentServerId = urlServerId;
-      try { localStorage.setItem(STORAGE_SERVERS_KEY, JSON.stringify(serverList)); } catch (e) {}
+    const BOSS_TIMELINE_SERVER_ID = "s1";
+    const DEFAULT_GUILD_COLORS = ["#0284c7", "#e11d48", "#16a34a", "#9333ea", "#d97706", "#0d9488", "#db2777", "#4f46e5"];
+    function getServerColor(serverId) {
+      const idx = serverList.findIndex(s => s.id === serverId);
+      const sv = idx >= 0 ? serverList[idx] : null;
+      if (sv && /^#[0-9a-f]{6}$/i.test(String(sv.color || "").trim())) return String(sv.color).trim();
+      const paletteIdx = idx >= 0 ? idx : 0;
+      return DEFAULT_GUILD_COLORS[paletteIdx % DEFAULT_GUILD_COLORS.length];
     }
+    function getServerTagStyle(serverId) {
+      const color = getServerColor(serverId);
+      return `color:${color}; background:${color}1f; border-color:${color}55;`;
+    }
+    let serverList = loadServerList();
+    let currentServerId = BOSS_TIMELINE_SERVER_ID;
+    try { localStorage.setItem(STORAGE_CURRENT_SERVER_KEY, currentServerId); } catch (e) {}
 
     let STORAGE_KEY = `bossTimelinePro.v1_${currentServerId}`;
     const SOON_LIMIT_MS = 5 * 60 * 1000;
@@ -6025,7 +6029,8 @@
     function renderServerListUI() {
       // 1. Dropdown items
       if (elements.serverListContainer) {
-        elements.serverListContainer.innerHTML = serverList.map(sv => {
+        const primaryServer = serverList.find(sv => sv.id === BOSS_TIMELINE_SERVER_ID) || serverList[0] || { id: BOSS_TIMELINE_SERVER_ID, name: "VN", icon: "🌐" };
+        elements.serverListContainer.innerHTML = [primaryServer].map(sv => {
           const isActive = sv.id === currentServerId;
           return `
             <div class="server-item ${isActive ? "active" : ""}" data-server-id="${escapeHtml(sv.id)}" style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; gap:8px;">
@@ -6080,7 +6085,7 @@
                     ${isDefault ? '<span style="font-size:10px; padding:1px 5px; border-radius:3px; background:rgba(245, 158, 11, 0.15); color:var(--amber); font-weight:700; flex-shrink:0;">Mặc định</span>' : ""}
                     ${isActive ? '<span style="font-size:10px; padding:1px 6px; border-radius:3px; background:rgba(34, 211, 238, 0.15); color:var(--cyan); font-weight:700; flex-shrink:0;">● Đang chọn</span>' : ""}
                   </div>
-                  <div style="font-size:11px; color:var(--muted); font-family:monospace; margin-top:2px;">?sv=${escapeHtml(sv.id)}</div>
+                  
                 </div>
               </div>
               <div style="display:flex; align-items:center; gap:6px; padding:0 14px 12px; flex-wrap:wrap;">
@@ -6088,14 +6093,12 @@
                   <button type="button" class="btn btn-secondary rename-sv-modal-btn" data-sv-id="${escapeHtml(sv.id)}" data-sv-name="${escapeHtml(sv.name)}" style="padding:5px 10px; font-size:12px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" title="Đổi tên máy chủ này">
                     ✏️ Đổi tên
                   </button>
-                  <button type="button" class="btn discord-sv-btn" data-sv-id="${escapeHtml(sv.id)}" style="padding:5px 10px; font-size:12px; cursor:pointer; display:inline-flex; align-items:center; gap:4px; background:rgba(88,101,242,0.12); border:1px solid rgba(88,101,242,0.35); color:#7289da; border-radius:6px;" title="Cài đặt Discord Webhook cho ${escapeHtml(sv.name)}">
+                  <input type="color" class="guild-color-picker" data-sv-id="${escapeHtml(sv.id)}" value="${escapeHtml(getServerColor(sv.id))}" title="Đổi màu hiển thị cho ${escapeHtml(sv.name)}" aria-label="Đổi màu ${escapeHtml(sv.name)}">
+                  ${isDefault ? `<button type="button" class="btn discord-sv-btn" data-sv-id="${escapeHtml(sv.id)}" style="padding:5px 10px; font-size:12px; cursor:pointer; display:inline-flex; align-items:center; gap:4px; background:rgba(88,101,242,0.12); border:1px solid rgba(88,101,242,0.35); color:#7289da; border-radius:6px;" title="Cài đặt Discord Webhook cho lịch boss ${escapeHtml(sv.name)}">
                     🔔 Discord
-                  </button>
+                  </button>` : ""}
                 ` : ""}
-                ${!isActive
-                  ? `<button type="button" class="btn btn-secondary switch-to-sv-btn" data-sv-id="${escapeHtml(sv.id)}" style="padding:5px 12px; font-size:12px; cursor:pointer;">Chuyển tới</button>`
-                  : ""
-                }
+
                 ${!isDefault && isAdmin("servers") ? `
                   <button type="button" class="btn delete-sv-btn" data-sv-id="${escapeHtml(sv.id)}" data-sv-name="${escapeHtml(sv.name)}" style="padding:5px 8px; font-size:12px; color:var(--red); background:rgba(239, 68, 68, 0.1); border:1px solid rgba(239, 68, 68, 0.2); border-radius:6px; cursor:pointer; margin-left:auto;" title="Xóa máy chủ này">
                     🗑️
@@ -6105,6 +6108,12 @@
             </div>
           `;
         }).join("");
+
+        elements.modalServerList.querySelectorAll(".guild-color-picker").forEach(input => {
+          input.addEventListener("change", () => {
+            updateServerColor(input.dataset.svId, input.value);
+          });
+        });
 
         elements.modalServerList.querySelectorAll(".rename-sv-modal-btn").forEach(btn => {
           btn.addEventListener("click", () => {
@@ -6143,7 +6152,7 @@
             const svId = btn.dataset.svId;
             const svName = btn.dataset.svName;
             if (svId && svId !== "s1") {
-              if (confirm(`Bạn có chắc chắn muốn xóa máy chủ "${svName}" (sv=${svId}) không? Dữ liệu boss của server này sẽ bị xóa khỏi danh sách.`)) {
+              if (confirm(`Bạn có chắc chắn muốn xóa Guild "${svName}" không?`)) {
                 deleteServer(svId);
               }
             }
@@ -6153,7 +6162,7 @@
     }
 
     async function switchServer(newServerId) {
-      if (!newServerId) return;
+      if (!newServerId || newServerId !== BOSS_TIMELINE_SERVER_ID) return;
       if (!serverList.some(s => s.id === newServerId)) {
           showToast("❌ Server không tồn tại trong danh sách.");
         return;
@@ -6240,10 +6249,12 @@
       const icons = ["⚔️", "🛡️", "🔥", "⚡", "🌟", "👑", "🏹", "🔮", "🏰", "🐉"];
       const randomIcon = icons[(serverList.length) % icons.length];
 
+      const pickedColor = String(document.getElementById("newServerColor")?.value || "").trim();
       const newServerObj = {
         id: newId,
         name: trimmed,
-        icon: randomIcon
+        icon: randomIcon,
+        color: /^#[0-9a-f]{6}$/i.test(pickedColor) ? pickedColor : DEFAULT_GUILD_COLORS[serverList.length % DEFAULT_GUILD_COLORS.length]
       };
 
       // Update the shared list inside one Firebase transaction so a concurrent
@@ -6360,7 +6371,46 @@
       // Đóng modal và chuyển ngay sang server mới
       closeServerModal();
       await switchServer(newId);
-      showToast(`🎉 Đã tạo thành công máy chủ: ${trimmed}`);
+      showToast(`🎉 Đã tạo thành công Guild: ${trimmed}`);
+    }
+
+    async function updateServerColor(serverId, newColor) {
+      if (!isAdmin("servers") && !isAdmin("attendance")) {
+        showToast("Chỉ Quản trị viên (Admin) mới có quyền đổi màu Guild.");
+        return;
+      }
+      const color = /^#[0-9a-f]{6}$/i.test(String(newColor || "").trim()) ? String(newColor).trim() : "";
+      const sv = serverList.find(s => s.id === serverId);
+      if (!sv || !color) return;
+      if (firebaseDb) {
+        try {
+          const listRef = firebaseDb.ref("boss_timeline_servers_list");
+          if (typeof BossRecovery !== "undefined") await BossRecovery.prepare("servers", "global");
+          if (typeof listRef.transaction === "function") {
+            const result = await listRef.transaction(current => {
+              const parsedCurrent = normalizeServerList(current);
+              const latest = parsedCurrent.length ? parsedCurrent : serverList.slice();
+              return makeServerListEnvelope(current, latest.map(item => item.id === serverId ? { ...item, color } : item));
+            });
+            if (result.committed) {
+              if (typeof BossRecovery !== "undefined") BossRecovery.confirmed("servers", "global", result.snapshot.val());
+              serverList = normalizeServerList(result.snapshot.val());
+            }
+          } else {
+            sv.color = color;
+          }
+        } catch (e) {
+          console.warn(e);
+          showToast("❌ Không thể đồng bộ màu Guild.");
+          return;
+        }
+      } else {
+        sv.color = color;
+      }
+      try { localStorage.setItem(STORAGE_SERVERS_KEY, JSON.stringify(serverList)); } catch (e) {}
+      renderServerListUI();
+      renderAttendanceTable();
+      showToast(`✅ Đã đổi màu hiển thị cho "${sv.name}"`);
     }
 
     async function renameServer(serverId, newName) {
@@ -6414,7 +6464,7 @@
       try { localStorage.setItem(STORAGE_SERVERS_KEY, JSON.stringify(serverList)); } catch (e) {}
 
       renderServerListUI();
-      showToast(`✅ Đã đổi tên máy chủ thành: "${trimmed}"`);
+      showToast(`✅ Đã đổi tên Guild thành: "${trimmed}"`);
     }
 
     function promptRenameServer(serverId, currentName) {
@@ -6424,7 +6474,7 @@
         return;
       }
 
-      const newName = prompt(`Nhập tên mới cho máy chủ (${currentName}):`, currentName);
+      const newName = prompt(`Nhập tên mới cho Guild (${currentName}):`, currentName);
       if (newName !== null) {
         const trimmed = newName.trim();
         if (trimmed && trimmed !== currentName) {
@@ -7829,7 +7879,7 @@
     function renderAttendanceServerFilterOptions() {
       const filter = document.getElementById("attFilterServer");
       const previousValue = attendanceServerFilter || "all";
-      const options = [`<option value="all">Tất cả Server</option>`]
+      const options = [`<option value="all">Tất cả Guild</option>`]
         .concat(serverList.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name || s.id)}</option>`));
       if (filter) {
         filter.innerHTML = options.join("");
@@ -7840,7 +7890,7 @@
       }
       const headFilter = document.getElementById("attHeaderServerSelect");
       if (headFilter) {
-        const headOptions = [`<option value="all">Tất cả Server</option>`]
+        const headOptions = [`<option value="all">Tất cả Guild</option>`]
           .concat(serverList.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name || s.id)}</option>`));
         headFilter.innerHTML = headOptions.join("");
         headFilter.value = attendanceServerFilter;
@@ -8226,8 +8276,8 @@
       const serverSummaryEl = document.getElementById("attServerSummary");
       if (serverSummaryEl) {
         const summaryHtml = guildCalc.serverSummaries.map(item => `
-          <button type="button" class="att-server-summary-pill${attendanceServerFilter === item.serverId ? " is-active" : ""}" data-server-scope="${escapeHtml(item.serverId)}" aria-pressed="${attendanceServerFilter === item.serverId}">
-            <strong>${escapeHtml(item.serverName)}</strong>
+          <button type="button" class="att-server-summary-pill${attendanceServerFilter === item.serverId ? " is-active" : ""}" data-server-scope="${escapeHtml(item.serverId)}" aria-pressed="${attendanceServerFilter === item.serverId}" style="border-left:4px solid ${escapeHtml(getServerColor(item.serverId))};">
+            <strong><span class="att-guild-dot" style="background:${escapeHtml(getServerColor(item.serverId))};"></span>${escapeHtml(item.serverName)}</strong>
             <span>${item.members} thành viên • ${formatPoints(item.pPoints)} P.Point • ${item.share.toFixed(2)}%</span>
           </button>
         `).join("");
@@ -8289,10 +8339,10 @@
         <th class="col-sticky col-name"><span class="att-member-select-stack">Thành viên${adminMode
           ? `<input type="checkbox" id="attSelectVisibleMembers" aria-label="Chọn tất cả thành viên đang hiển thị" title="Chọn tất cả thành viên đang hiển thị"${filteredMembers.length ? "" : " disabled"}>`
           : ""}</span></th>
-        <th class="col-sticky col-server" title="Lọc theo Server">
+        <th class="col-sticky col-server" title="Lọc theo Guild">
           <div class="att-header-server-wrap">
-            <select class="att-header-server-select" id="attHeaderServerSelect" title="Chọn Server để lọc">
-              <option value="all">Tất cả Server</option>
+            <select class="att-header-server-select" id="attHeaderServerSelect" title="Chọn Guild để lọc">
+              <option value="all">Tất cả Guild</option>
               ${serverList.map(s => `<option value="${escapeHtml(s.id)}"${attendanceServerFilter === s.id ? " selected" : ""}>${escapeHtml(s.name || s.id)}</option>`).join("")}
             </select>
           </div>
@@ -8386,7 +8436,7 @@
       serverLayout.className = "att-filter-heading";
       const serverLabel = document.createElement("div");
       serverLabel.className = "att-filter-heading-label";
-      serverLabel.textContent = "Server";
+      serverLabel.textContent = "Guild";
       serverLayout.append(serverLabel, serverControl);
       serverHeader.appendChild(serverLayout);
 
@@ -8419,7 +8469,7 @@
             </div>
           </td>
           <td class="col-sticky col-server">
-            <span class="att-server-tag" title="${escapeHtml(m.serverName)}">${escapeHtml(m.serverName)}</span>
+            <span class="att-server-tag" style="${escapeHtml(getServerTagStyle(m.serverId))}" title="${escapeHtml(m.serverName)}">${escapeHtml(m.serverName)}</span>
           </td>
           <td class="col-sticky col-cp">
             ${formatCombatPowerDisplay(m.combatPower)}
@@ -9964,7 +10014,7 @@
 
       const serverSelect = document.getElementById("attCpModalServerSelect");
       if (serverSelect) {
-        const options = [`<option value="all">Tất cả Server</option>`]
+        const options = [`<option value="all">Tất cả Guild</option>`]
           .concat(serverList.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name || s.id)}</option>`));
         serverSelect.innerHTML = options.join("");
         serverSelect.value = attendanceServerFilter || "all";
@@ -10579,7 +10629,7 @@
           <td style="padding:6px 8px; color:var(--muted);">${idx + 1}</td>
           <td style="padding:6px 8px; font-weight:600; color:var(--text);">${escapeHtml(m.name)}</td>
           <td style="padding:6px 8px;"><span class="att-management-role-badge${m.role ? "" : " is-empty"}">${escapeHtml(m.role || "Thành viên")}</span></td>
-          <td style="padding:6px 8px;"><span class="att-server-tag">${escapeHtml(getMemberServerName(m))}</span></td>
+          <td style="padding:6px 8px;"><span class="att-server-tag" style="${escapeHtml(getServerTagStyle(m.serverId || currentServerId))}">${escapeHtml(getMemberServerName(m))}</span></td>
           <td style="padding:6px 8px;">
             <input type="text" class="att-cp-member-input" data-member-id="${escapeHtml(m.id)}" value="${escapeHtml(cpFormatted)}" placeholder="VD: 18.5M">
           </td>
@@ -11046,7 +11096,7 @@
       if (!attendanceState) attendanceState = loadAttendanceState();
       const calc = getAttendanceScopeData(calculateAttendanceData(attendanceState), attendanceServerFilter);
       const currWeek = getActiveWeek();
-      const scopeName = attendanceServerFilter === "all" ? "Toàn Guild / Tất cả Server" : getServerNameById(attendanceServerFilter);
+      const scopeName = attendanceServerFilter === "all" ? "Toàn Guild / Tất cả Guild" : getServerNameById(attendanceServerFilter);
 
       let md = `📊 **BẢNG TỔNG KẾT CHẤM CÔNG & LƯƠNG • ${scopeName}**\n`;
       md += `🌐 **Phạm vi:** ${scopeName}\n`;

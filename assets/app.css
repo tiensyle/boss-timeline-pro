@@ -4108,6 +4108,23 @@
     .att-table tr:hover td.col-sticky {
       background: var(--surface-2);
     }
+    .guild-color-picker {
+      width: 28px;
+      height: 28px;
+      padding: 2px;
+      border-radius: 6px;
+      border: 1px solid var(--line-soft);
+      background: var(--surface);
+      cursor: pointer;
+    }
+    .att-guild-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
     .att-server-tag {
       display: inline-flex;
       align-items: center;
