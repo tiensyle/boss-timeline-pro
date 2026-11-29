@@ -8983,6 +8983,25 @@
       };
       if (Array.isArray(data?.words)) data.words.forEach(visit);
       if (Array.isArray(data?.blocks)) data.blocks.forEach(visit);
+      const visitLines = value => {
+        if (!value || typeof value !== "object") return;
+        if (Array.isArray(value.lines)) {
+          value.lines.forEach(line => {
+            if (typeof line?.text === "string" && line.bbox && Number.isFinite(line.bbox.x0) && Number.isFinite(line.bbox.y0)) {
+              const key = `line|${line.text}|${line.bbox.x0}|${line.bbox.y0}|${line.bbox.x1}|${line.bbox.y1}`;
+              if (!seen.has(key)) {
+                seen.add(key);
+                found.push({ text: line.text, bbox: line.bbox, confidence: Number(line.confidence ?? line.conf ?? 0) });
+              }
+            }
+          });
+        }
+        ["blocks", "paragraphs"].forEach(key => {
+          if (Array.isArray(value[key])) value[key].forEach(visitLines);
+        });
+      };
+      if (Array.isArray(data?.lines)) visitLines({ lines: data.lines });
+      if (Array.isArray(data?.blocks)) visitLines({ blocks: data.blocks });
       return found;
     }
 
@@ -9021,7 +9040,10 @@
       ranked.sort((a, b) => b.score - a.score);
       const best = ranked[0];
       const secondScore = ranked[1]?.score || 0;
-      const threshold = token.length <= 4 ? 0.86 : token.length <= 6 ? 0.78 : 0.72;
+      const isHangulToken = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/.test(token);
+      const threshold = isHangulToken && token.length >= 5 && (best?.score - secondScore >= 0.15)
+        ? 0.62
+        : (token.length <= 4 ? 0.86 : token.length <= 6 ? 0.78 : 0.72);
       if (!best || best.score < threshold || (best.score < 1 && best.score - secondScore < 0.08)) return null;
       return best;
     }
@@ -9409,11 +9431,11 @@
           const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
           for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
             const luminance = pixels.data[pixel] * 0.2126 + pixels.data[pixel + 1] * 0.7152 + pixels.data[pixel + 2] * 0.0722;
-            const value = 255 - Math.max(0, Math.min(255, (luminance - 45) * 5));
+            const value = 255 - Math.max(0, Math.min(255, (luminance - 28) * 3.5));
             pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
           }
           contrastContext.putImageData(pixels, 0, 0);
-          const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '11' });
+          const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '3' });
           if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
           words.push(...collectAttendanceOcrWords(enhanced?.data));
           // Join adjacent OCR fragments (2 to 4 tokens, e.g. split Korean syllables) inside the same name row/card.
@@ -9448,7 +9470,7 @@
               return;
             }
             const brightness = getAttendanceOcrWordBrightness(context, word.bbox, canvas.width, canvas.height);
-            const bright = brightness >= 130 && (word.confidence >= 22 || match.score >= 0.97);
+            const bright = brightness >= 130 && (word.confidence >= 22 || match.score >= 0.85);
             const previous = detected.get(match.member.id);
             if (!previous || bright || (!previous.bright && brightness > previous.brightness)) {
               detected.set(match.member.id, { member: match.member, bright, brightness, score: match.score });
