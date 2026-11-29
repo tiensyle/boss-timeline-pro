@@ -4566,6 +4566,44 @@
 
     #attActivityDaySelect { height: 36px; max-width: 200px; }
     .att-table .col-att-day { min-width: 128px; max-width: 180px; }
+    .att-day-header-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .att-day-actions {
+      display: flex;
+      gap: 4px;
+    }
+    .att-day-action-btn {
+      flex: 1;
+      min-width: 0;
+      padding: 3px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--line-soft);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .att-day-action-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--cyan);
+    }
+    .att-day-action-btn[data-att-add-day-label] {
+      color: #ffffff;
+      background: #f59e0b;
+      border-color: #d97706;
+      box-shadow: 0 2px 8px rgba(245, 158, 11, 0.24);
+    }
+    .att-day-action-btn[data-att-add-day-label]:hover {
+      color: #ffffff;
+      background: #d97706;
+      border-color: #b45309;
+    }
     .att-day-toggle {
       box-sizing: border-box;
       height: 54px;

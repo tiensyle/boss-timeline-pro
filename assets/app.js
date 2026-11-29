@@ -8313,11 +8313,16 @@
         if (day) {
           const expanded = day.key === attendanceOpenDay;
           headHtml += `<th class="col-att-day" scope="col">
-            <button type="button" class="att-day-toggle" data-att-day-key="${escapeHtml(day.key)}" aria-expanded="${expanded}">
-              <strong>${escapeHtml(day.label)}</strong>
-              <span>${day.activities.length} lượt · ${expanded ? "Thu gọn" : "Mở ▸"}</span>
-            </button>
-
+            <div class="att-day-header-wrap">
+              <button type="button" class="att-day-toggle" data-att-day-key="${escapeHtml(day.key)}" aria-expanded="${expanded}">
+                <strong>${escapeHtml(day.label)}</strong>
+                <span>${day.activities.length} lượt · ${expanded ? "Thu gọn" : "Mở ▸"}</span>
+              </button>
+              ${adminMode ? `<div class="att-day-actions">
+                <button type="button" class="att-day-action-btn" data-att-add-day-label="${escapeHtml(day.label)}" title="Thêm boss vào ngày ${escapeHtml(day.label)}">＋ Boss</button>
+                <button type="button" class="att-day-action-btn" data-att-edit-day-key="${escapeHtml(day.key)}" data-att-edit-day-label="${escapeHtml(day.label)}" title="Sửa ngày ${escapeHtml(day.label)}">✏️</button>
+              </div>` : ""}
+            </div>
           </th>`;
           continue;
         }
@@ -9021,6 +9026,11 @@
       return best;
     }
 
+    function getAttendanceOcrLanguage(members = []) {
+      const hasKorean = (members || []).some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || ""));
+      return hasKorean ? "kor+vie+eng" : "vie+eng";
+    }
+
     function loadAttendanceOcrLibrary() {
       if (window.Tesseract) return Promise.resolve(window.Tesseract);
       if (attendanceOcrLoaderPromise) return attendanceOcrLoaderPromise;
@@ -9369,12 +9379,24 @@
           const file = files[index];
           setAttendanceOcrProgress(index / files.length * 100, `Đang đọc ảnh ${index + 1}/${files.length}: ${file.name}`);
           const { canvas, context } = await prepareAttendanceOcrCanvas(file);
-          const result = await Tesseract.recognize(canvas, "eng", {
+          const targetLang = getAttendanceOcrLanguage(members);
+          const recognizeWithFallback = async (imageSource, options = {}) => {
+            try {
+              return await Tesseract.recognize(imageSource, targetLang, options);
+            } catch (err) {
+              if (targetLang === "eng") throw err;
+              console.warn(`Tesseract ${targetLang} recognize failed, falling back to eng:`, err);
+              return await Tesseract.recognize(imageSource, "eng", options);
+            }
+          };
+          const result = await recognizeWithFallback(canvas, {
             tessedit_pageseg_mode: "11",
             logger: message => {
               if (message.status === "recognizing text") {
                 const total = ((index + (message.progress || 0)) / files.length) * 100;
                 setAttendanceOcrProgress(total, `Đang nhận diện ảnh ${index + 1}/${files.length}… ${Math.round((message.progress || 0) * 100)}%`);
+              } else if (message.status && message.status.includes("loading")) {
+                setAttendanceOcrProgress((index / files.length) * 100, `Đang tải dữ liệu ngôn ngữ (${targetLang})…`);
               }
             }
           });
@@ -9391,18 +9413,31 @@
             pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
           }
           contrastContext.putImageData(pixels, 0, 0);
-          const enhanced = await Tesseract.recognize(contrast, 'eng', { tessedit_pageseg_mode: '11' });
+          const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '11' });
           if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
           words.push(...collectAttendanceOcrWords(enhanced?.data));
-          // Join adjacent OCR fragments only inside the same name row/card.
+          // Join adjacent OCR fragments (2 to 4 tokens, e.g. split Korean syllables) inside the same name row/card.
           const fragments = words.slice();
-          fragments.forEach((left, i) => {
-            const right = fragments[i + 1];
-            if (!right) return;
-            const height = Math.max(1, left.bbox.y1 - left.bbox.y0);
-            if (Math.abs(left.bbox.y0 - right.bbox.y0) > height * 0.5 || right.bbox.x0 < left.bbox.x1 || right.bbox.x0 - left.bbox.x1 > height) return;
-            words.push({ text: left.text + right.text, confidence: Math.min(left.confidence, right.confidence), bbox: { x0: left.bbox.x0, y0: Math.min(left.bbox.y0, right.bbox.y0), x1: right.bbox.x1, y1: Math.max(left.bbox.y1, right.bbox.y1) } });
-          });
+          for (let i = 0; i < fragments.length; i++) {
+            let acc = fragments[i];
+            for (let k = 1; k <= 3; k++) {
+              const right = fragments[i + k];
+              if (!right) break;
+              const height = Math.max(1, acc.bbox.y1 - acc.bbox.y0);
+              if (Math.abs(acc.bbox.y0 - right.bbox.y0) > height * 0.6 || right.bbox.x0 < acc.bbox.x1 - height * 0.2 || right.bbox.x0 - acc.bbox.x1 > height * 1.2) break;
+              acc = {
+                text: acc.text + right.text,
+                confidence: Math.min(acc.confidence, right.confidence),
+                bbox: {
+                  x0: Math.min(acc.bbox.x0, right.bbox.x0),
+                  y0: Math.min(acc.bbox.y0, right.bbox.y0),
+                  x1: Math.max(acc.bbox.x1, right.bbox.x1),
+                  y1: Math.max(acc.bbox.y1, right.bbox.y1)
+                }
+              };
+              words.push(acc);
+            }
+          }
           words.forEach(word => {
             const cleaned = String(word.text || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
             if (normalizeAttendanceOcrName(cleaned).length < 2) return;
@@ -10210,8 +10245,7 @@
 
       // Xác định ngôn ngữ: nếu guild có thành viên tên Hàn thì tải thêm kor
       const members = getActiveWeek()?.members || [];
-      const hasKorean = members.some(m => /[\uAC00-\uD7AF]/.test(m.name || ""));
-      const targetLang = hasKorean ? "kor+vie+eng" : "vie+eng";
+      const targetLang = getAttendanceOcrLanguage(members);
 
       let words = [];
       try {
@@ -10668,16 +10702,77 @@
       if (nightCheckbox) nightCheckbox.checked = period === "night" || period === "both";
     }
 
+    function formatAttendanceDateLabel(date) {
+      const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+      return `${days[date.getDay()]} ${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}/${date.getFullYear()}`;
+    }
+
+    async function editAttendanceDayDate(dayKey, currentLabel = "") {
+      if (!isAdmin("attendance")) return;
+      const currWeek = getActiveWeek();
+      if (!currWeek) return;
+      const parsed = parseAttendanceImportDate(currentLabel);
+      const isoValue = parsed
+        ? `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`
+        : "";
+      const confirmPromise = showConfirmModal({
+        title: "Sửa ngày chấm công",
+        subtitle: `Đang sửa: ${currentLabel || "Chưa ghi ngày"}`,
+        html: true,
+        message: `<div style="display:grid;gap:10px;text-align:left;white-space:normal;">
+          <label style="display:grid;gap:6px;font-size:13px;font-weight:600;">
+            <span>Chọn nhanh từ lịch (tự động tính Thứ)</span>
+            <input type="date" id="attEditDayDatePicker" value="${escapeHtml(isoValue)}" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line-soft);background:var(--surface);color:var(--text);">
+          </label>
+          <label style="display:grid;gap:6px;font-size:13px;font-weight:600;">
+            <span>Hoặc nhập tên ngày hiển thị</span>
+            <input type="text" id="attEditDayTextInput" maxlength="30" value="${escapeHtml(currentLabel)}" placeholder="Ví dụ: T4 25/11/2026" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line-soft);background:var(--surface);color:var(--text);">
+          </label>
+          <small style="color:var(--muted);">Áp dụng cho tất cả lượt boss thuộc ngày này.</small>
+        </div>`,
+        confirmText: "Lưu ngày mới",
+        cancelText: "Hủy",
+        isDanger: false
+      });
+      const picker = document.getElementById("attEditDayDatePicker");
+      const textInput = document.getElementById("attEditDayTextInput");
+      if (picker && textInput) {
+        picker.addEventListener("change", () => {
+          if (!picker.value) return;
+          const [y, m, d] = picker.value.split("-").map(Number);
+          if (y && m && d) textInput.value = formatAttendanceDateLabel(new Date(y, m - 1, d));
+        });
+        setTimeout(() => textInput.focus(), 40);
+      }
+      const confirmed = await confirmPromise;
+      if (!confirmed) return;
+      const newLabel = (textInput?.value || "").trim();
+      if (!newLabel) {
+        showToast("Ngày không được để trống.");
+        return;
+      }
+      let updatedCount = 0;
+      (currWeek.activities || []).forEach(act => {
+        if (getAttendanceActivityDayKey(act.date) === dayKey) {
+          act.date = newLabel;
+          updatedCount++;
+        }
+      });
+      if (!updatedCount) return;
+      saveAttendanceState(attendanceState, true);
+      setAttendanceOpenDay(getAttendanceActivityDayKey(newLabel));
+      showToast(`✅ Đã đổi ngày "${currentLabel}" thành "${newLabel}" (${updatedCount} lượt)`);
+    }
+
     function openAttendanceNextDay() {
       if (!isAdmin("attendance")) return;
       const dates = (getActiveWeek().activities || []).map(a => parseAttendanceImportDate(a.date)).filter(Boolean);
       const next = dates.length ? new Date(Math.max(...dates.map(d => d.getTime()))) : new Date();
       next.setDate(next.getDate() + 1);
-      openAttendanceActivityModal();
-      document.getElementById("attActivityDateInput").value = `${['CN','T2','T3','T4','T5','T6','T7'][next.getDay()]} ${String(next.getDate()).padStart(2,'0')}/${String(next.getMonth()+1).padStart(2,'0')}/${next.getFullYear()}`;
+      openAttendanceActivityModal(null, formatAttendanceDateLabel(next));
     }
 
-    function openAttendanceActivityModal(actId = null) {
+    function openAttendanceActivityModal(actId = null, prefillDate = null) {
       const modal = document.getElementById("attActivityModal");
       if (!modal) return;
       const titleEl = document.getElementById("attActivityModalTitle");
@@ -10705,10 +10800,16 @@
       } else {
         if (titleEl) titleEl.textContent = "Thêm Boss / Hoạt Động Mới";
         if (editIdInput) editIdInput.value = "";
-        // Pre-fill current day
-        const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-        const d = new Date();
-        const dateStr = `${days[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+        let dateStr = typeof prefillDate === "string" ? prefillDate.trim() : "";
+        if (!dateStr && attendanceOpenDay) {
+          const openAct = (getActiveWeek()?.activities || []).find(a => getAttendanceActivityDayKey(a.date) === attendanceOpenDay);
+          if (openAct?.date) dateStr = String(openAct.date).trim();
+        }
+        if (!dateStr) {
+          const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+          const d = new Date();
+          dateStr = `${days[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+        }
         if (dateInput) dateInput.value = dateStr;
         if (nameInput) nameInput.value = "";
         if (ptsInput) ptsInput.value = "2";
@@ -11901,6 +12002,10 @@
       daySelect.addEventListener("change", () => setAttendanceOpenDay(daySelect.value));
       document.getElementById("attTableHead").addEventListener("click", event => {
         if (event.target.closest("button[data-att-next-day]")) { openAttendanceNextDay(); return; }
+        const addDayBtn = event.target.closest("button[data-att-add-day-label]");
+        if (addDayBtn) { openAttendanceActivityModal(null, addDayBtn.dataset.attAddDayLabel); return; }
+        const editDayBtn = event.target.closest("button[data-att-edit-day-key]");
+        if (editDayBtn) { editAttendanceDayDate(editDayBtn.dataset.attEditDayKey, editDayBtn.dataset.attEditDayLabel); return; }
         const button = event.target.closest("button[data-att-day-key]");
         if (button) setAttendanceOpenDay(button.dataset.attDayKey === attendanceOpenDay ? "" : button.dataset.attDayKey, button);
       });
