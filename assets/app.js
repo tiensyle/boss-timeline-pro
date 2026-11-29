@@ -9423,7 +9423,49 @@
             }
           });
           if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
-          const words = collectAttendanceOcrWords(result?.data);
+          const processOcrWords = rawWords => {
+            const words = [...rawWords];
+            // Join adjacent OCR fragments (2 to 4 tokens, e.g. split Korean syllables) inside the same name row/card.
+            const fragments = words.slice();
+            for (let i = 0; i < fragments.length; i++) {
+              let acc = fragments[i];
+              for (let k = 1; k <= 3; k++) {
+                const right = fragments[i + k];
+                if (!right) break;
+                const height = Math.max(1, acc.bbox.y1 - acc.bbox.y0);
+                if (Math.abs(acc.bbox.y0 - right.bbox.y0) > height * 0.6 || right.bbox.x0 < acc.bbox.x1 - height * 0.2 || right.bbox.x0 - acc.bbox.x1 > height * 1.2) break;
+                acc = {
+                  text: acc.text + right.text,
+                  confidence: Math.min(acc.confidence, right.confidence),
+                  bbox: {
+                    x0: Math.min(acc.bbox.x0, right.bbox.x0),
+                    y0: Math.min(acc.bbox.y0, right.bbox.y0),
+                    x1: Math.max(acc.bbox.x1, right.bbox.x1),
+                    y1: Math.max(acc.bbox.y1, right.bbox.y1)
+                  }
+                };
+                words.push(acc);
+              }
+            }
+            words.forEach(word => {
+              const cleaned = String(word.text || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+              if (normalizeAttendanceOcrName(cleaned).length < 2) return;
+
+              const match = matchAttendanceOcrWord(cleaned, members);
+              if (!match) {
+                if (word.confidence >= 22 && normalizeAttendanceOcrName(cleaned).length >= 3) unmatched.add(cleaned);
+                return;
+              }
+              const brightness = getAttendanceOcrWordBrightness(context, word.bbox, canvas.width, canvas.height);
+              const bright = brightness >= 130 && (word.confidence >= 22 || match.score >= 0.85);
+              const previous = detected.get(match.member.id);
+              if (!previous || bright || (!previous.bright && brightness > previous.brightness)) {
+                detected.set(match.member.id, { member: match.member, bright, brightness, score: match.score });
+              }
+            });
+          };
+
+          processOcrWords(collectAttendanceOcrWords(result?.data));
           // A second contrast pass reveals dim names. Always classify brightness on the original image.
           const contrast = document.createElement('canvas');
           contrast.width = canvas.width; contrast.height = canvas.height;
@@ -9437,45 +9479,20 @@
           contrastContext.putImageData(pixels, 0, 0);
           const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '3' });
           if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
-          words.push(...collectAttendanceOcrWords(enhanced?.data));
-          // Join adjacent OCR fragments (2 to 4 tokens, e.g. split Korean syllables) inside the same name row/card.
-          const fragments = words.slice();
-          for (let i = 0; i < fragments.length; i++) {
-            let acc = fragments[i];
-            for (let k = 1; k <= 3; k++) {
-              const right = fragments[i + k];
-              if (!right) break;
-              const height = Math.max(1, acc.bbox.y1 - acc.bbox.y0);
-              if (Math.abs(acc.bbox.y0 - right.bbox.y0) > height * 0.6 || right.bbox.x0 < acc.bbox.x1 - height * 0.2 || right.bbox.x0 - acc.bbox.x1 > height * 1.2) break;
-              acc = {
-                text: acc.text + right.text,
-                confidence: Math.min(acc.confidence, right.confidence),
-                bbox: {
-                  x0: Math.min(acc.bbox.x0, right.bbox.x0),
-                  y0: Math.min(acc.bbox.y0, right.bbox.y0),
-                  x1: Math.max(acc.bbox.x1, right.bbox.x1),
-                  y1: Math.max(acc.bbox.y1, right.bbox.y1)
-                }
-              };
-              words.push(acc);
+          processOcrWords(collectAttendanceOcrWords(enhanced?.data));
+
+          // Dedicated Korean-only pass when Korean members are still missing (avoids Latin bias in kor+vie+eng).
+          const hasMissingKorean = members.some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || "") && !detected.has(m.id));
+          if (hasMissingKorean) {
+            setAttendanceOcrProgress(((index + 0.85) / files.length) * 100, `?ang qu?t b? sung t?n ti?ng H?n (${index + 1}/${files.length})?`);
+            try {
+              const korPass = await Tesseract.recognize(contrast, "kor", { tessedit_pageseg_mode: "11" });
+              if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
+              processOcrWords(collectAttendanceOcrWords(korPass?.data));
+            } catch (err) {
+              console.warn("Tesseract kor-only pass failed:", err);
             }
           }
-          words.forEach(word => {
-            const cleaned = String(word.text || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-            if (normalizeAttendanceOcrName(cleaned).length < 2) return;
-
-            const match = matchAttendanceOcrWord(cleaned, members);
-            if (!match) {
-              if (word.confidence >= 22 && normalizeAttendanceOcrName(cleaned).length >= 3) unmatched.add(cleaned);
-              return;
-            }
-            const brightness = getAttendanceOcrWordBrightness(context, word.bbox, canvas.width, canvas.height);
-            const bright = brightness >= 130 && (word.confidence >= 22 || match.score >= 0.85);
-            const previous = detected.get(match.member.id);
-            if (!previous || bright || (!previous.bright && brightness > previous.brightness)) {
-              detected.set(match.member.id, { member: match.member, bright, brightness, score: match.score });
-            }
-          });
         }
         const newImages = await Promise.all(files.map(async file => ({ id: `${file.name}|${file.size}|${file.lastModified}`, name: file.name || 'Ảnh đội hình', src: await createAttendanceEvidenceImage([file]) })));
         const images = [...(previousReview.images || [])];
