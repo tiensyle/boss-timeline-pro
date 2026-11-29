@@ -8983,25 +8983,6 @@
       };
       if (Array.isArray(data?.words)) data.words.forEach(visit);
       if (Array.isArray(data?.blocks)) data.blocks.forEach(visit);
-      const visitLines = value => {
-        if (!value || typeof value !== "object") return;
-        if (Array.isArray(value.lines)) {
-          value.lines.forEach(line => {
-            if (typeof line?.text === "string" && line.bbox && Number.isFinite(line.bbox.x0) && Number.isFinite(line.bbox.y0)) {
-              const key = `line|${line.text}|${line.bbox.x0}|${line.bbox.y0}|${line.bbox.x1}|${line.bbox.y1}`;
-              if (!seen.has(key)) {
-                seen.add(key);
-                found.push({ text: line.text, bbox: line.bbox, confidence: Number(line.confidence ?? line.conf ?? 0) });
-              }
-            }
-          });
-        }
-        ["blocks", "paragraphs"].forEach(key => {
-          if (Array.isArray(value[key])) value[key].forEach(visitLines);
-        });
-      };
-      if (Array.isArray(data?.lines)) visitLines({ lines: data.lines });
-      if (Array.isArray(data?.blocks)) visitLines({ blocks: data.blocks });
       return found;
     }
 
@@ -9473,18 +9454,18 @@
           const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
           for (let pixel = 0; pixel < pixels.data.length; pixel += 4) {
             const luminance = pixels.data[pixel] * 0.2126 + pixels.data[pixel + 1] * 0.7152 + pixels.data[pixel + 2] * 0.0722;
-            const value = 255 - Math.max(0, Math.min(255, (luminance - 28) * 3.5));
+            const value = 255 - Math.max(0, Math.min(255, (luminance - 45) * 5));
             pixels.data[pixel] = pixels.data[pixel + 1] = pixels.data[pixel + 2] = value;
           }
           contrastContext.putImageData(pixels, 0, 0);
-          const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '3' });
+          const enhanced = await recognizeWithFallback(contrast, { tessedit_pageseg_mode: '11' });
           if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
           processOcrWords(collectAttendanceOcrWords(enhanced?.data));
 
           // Dedicated Korean-only pass when Korean members are still missing (avoids Latin bias in kor+vie+eng).
           const hasMissingKorean = members.some(m => /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(m.name || "") && !detected.has(m.id));
           if (hasMissingKorean) {
-            setAttendanceOcrProgress(((index + 0.85) / files.length) * 100, `?ang qu?t b? sung t?n ti?ng H?n (${index + 1}/${files.length})?`);
+            setAttendanceOcrProgress(((index + 0.85) / files.length) * 100, `Đang quét bổ sung tên tiếng Hàn (${index + 1}/${files.length})…`);
             try {
               const korPass = await Tesseract.recognize(contrast, "kor", { tessedit_pageseg_mode: "11" });
               if (session !== attendanceOcrSession || !isAdmin("attendance")) return;
